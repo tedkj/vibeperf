@@ -174,7 +174,8 @@ const START: Cmd = Cmd {
     examples: &["start run nas.lan --both --for 5m"],
     result: "summary; run { id, file, pid, pid_started (the process's start, ms since 1970: with pid it names the process), from, to } (from and to as planned). start answers only once the background copy holds its place, so ok means the test has begun. The host is looked up and judged by start itself: a name that does not resolve, a host outside this computer's own network without --outside and a metered connection with --for over 60 s are answered at once.",
     notes: &[
-        "A background copy of VibePerf-cli.exe does the test (no window, not tied to the caller). Its file holds the run's document (as run answers, plus state (waiting | running | done | stopped | failed) and run), rewritten whole at least every 5 seconds. Run files live in the app's runs folder (or at start's --out) and go after 30 days.",
+        "A background copy of VibePerf-cli.exe does the test (no window, not tied to the caller). Its file holds the run's document (as run answers, plus state (waiting | running | done | stopped | failed) and run), rewritten whole at least every 5 seconds. Run files live in the app's runs folder (or at start's --out) and go after 30 days. A link at VibePerf's own runs folder refuses background runs.",
+        "While a run is going its file is replaced whole now and then: a reader that finds it missing for an instant should try once more.",
         "One test goes on at a time, foreground or background: while one does, start is refused with error busy (state cap) and a background run's id in error.items.",
     ],
     ..core::START
@@ -242,6 +243,8 @@ const DETACHED: Cmd = Cmd {
 const STATES: &[&str] = &[
     "no_such_host", "no_address", "no_zone", "lookup_failed", "special_address", "outside", "metered", "not_finished", "not_run_file", "ended_unfinished", "bad_history", "waiting", "running", "done", "stopped", "failed", "gone", "cap", "live_run", "relative_place", "bad_body",
     "bad_name", "bad_config", "bad_settle", "ended_at_start", "lock_broken", "slot_broken", "moved", "needs_admin", "not_begun", "not_ended", "not_ours", "not_prepared", "other_build", "pending", "place_refused", "place_unpinned", "record_broken",
+    // The guard's walk words (`cli_guard::WALK_STATES`): the runs folder refused.
+    "network", "odd_name", "placeholder", "too_deep",
 ];
 
 /// VibePerf's command line as `cli_core` takes it.
@@ -938,7 +941,7 @@ fn body(call: &Call, svc: &Services) -> Outcome<J> {
         ("run", Some(_)) => start_run(call, svc),
         ("status", _) => status(&p.args[0], svc),
         ("stop", _) => return stop(p.arg_str(0).ok().flatten().unwrap_or_default(), svc),
-        ("runs", _) => Ok(runs(p.number("--limit").map_or(20, |n| n as usize), svc)),
+        ("runs", _) => runs(p.number("--limit").map_or(20, |n| n as usize), svc),
         ("info", _) => info(p.flag("--private"), svc),
         ("history", _) => history(p, svc),
         _ => return Outcome { result: None, error: None },
@@ -2061,57 +2064,25 @@ fn test_run(a: &TestArgs, c: &Chosen, svc: &Services, live: Option<&Live>) -> (R
     (r, state)
 }
 
-/// What a foreground test holds for its time: the runs folder and its parent pinned, and the one
-/// slot.
-struct ForegroundSlot {
-    _pins: Vec<std::fs::File>,
-    _slot: cli_runs::Held,
-}
-
-/// A folder held open as itself (`FILE_FLAG_OPEN_REPARSE_POINT`: a link is opened, never
-/// followed), so that it cannot be renamed, removed or swapped for a link while the handle lives:
-/// listing access, share read and write, never delete (as `cli_runs`'s own `pin`).
-fn pin_folder(p: &Path) -> std::io::Result<std::fs::File> {
-    use std::os::windows::fs::OpenOptionsExt;
-    use windows_sys::Win32::Storage::FileSystem::{FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE};
-    std::fs::OpenOptions::new().access_mode(FILE_READ_ATTRIBUTES | FILE_LIST_DIRECTORY).share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE).custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT).open(p)
-}
-
-/// The one slot a foreground test takes for its time (`cli_runs::take_slot`: the cap counts it,
-/// so no background run starts beside it, and no second test). First the app's data folder and
-/// its runs folder, each made when missing, are opened as themselves and refused when either is a
-/// link (a junction on the same drive too), and both stay held for the test's life: what the
-/// shared module's private `Config::ready` does for its own entries (PERF-N-5; this is its
-/// bridge until the kit has a public foreground-slot entry).
-fn foreground_slot(svc: &Services) -> Result<ForegroundSlot, Failure> {
-    use std::os::windows::fs::MetadataExt;
-    const REPARSE: u32 = windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
-    let cfg = svc.runs_config();
-    let io = |p: &Path, e: std::io::Error| Failure::new("io", "The runs folder could not be made or opened.").with_path(p).with_detail(core::os_words(&e));
-    let mut pins = Vec::new();
-    for p in [svc.paths.local_data.clone(), svc.runs()] {
-        let f = match pin_folder(&p) {
-            Ok(f) => f,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                std::fs::create_dir_all(&p).map_err(|e| io(&p, e))?;
-                pin_folder(&p).map_err(|e| io(&p, e))?
-            }
-            Err(e) => return Err(io(&p, e)),
+/// The one slot a foreground test takes for its time (`cli_runs::foreground_slot`: the cap counts
+/// it, so no background run starts beside it, and no second test), the runs folder held as itself
+/// meanwhile (a link at it or at the data folder refused). The module's refusal in Perf's words.
+fn foreground_slot(svc: &Services) -> Result<cli_runs::Foreground, Failure> {
+    cli_runs::foreground_slot(&svc.runs_config()).map_err(|r| {
+        let said = match (r.code, r.state.as_deref()) {
+            ("busy", Some("cap")) => Some("A test is going on already; one goes at a time."),
+            (_, Some("slot_broken")) => Some("A slot file of the runs folder is not one of ours."),
+            (_, Some("link")) => Some("The runs folder leads elsewhere through a link, which a test does not follow."),
+            (_, Some("not_a_folder")) => Some("The runs folder is not a folder."),
+            ("io", None) => Some("The runs folder could not be made or opened."),
+            _ => None,
         };
-        let m = f.metadata().map_err(|e| io(&p, e))?;
-        if m.file_attributes() & REPARSE != 0 {
-            return Err(Failure::refused("The runs folder leads elsewhere through a link, which a test does not follow.", "link").with_path(&p));
+        let mut f = from_refusal(r);
+        if let Some(s) = said {
+            f.message = s.to_string();
         }
-        if !m.is_dir() {
-            return Err(Failure::refused("The runs folder is not a folder.", "not_a_folder").with_path(&p));
-        }
-        pins.push(f);
-    }
-    let slot = cli_runs::take_slot(&cfg).map_err(|e| match e {
-        cli_runs::SlotError::Busy(ids) => Failure::new("busy", "A test is going on already; one goes at a time.").with_state("cap").with_items(ids.into_iter().map(J::from).collect()),
-        cli_runs::SlotError::Broken(p) => Failure::new("io", "A slot file of the runs folder is not one of ours.").with_state("slot_broken").with_path(&p),
-    })?;
-    Ok(ForegroundSlot { _pins: pins, _slot: slot })
+        f
+    })
 }
 /// `run`: the slot first (a second test is refused before anything is looked up or sent), then the
 /// host looked up and judged, then the test.
@@ -2648,11 +2619,13 @@ fn stop_said(state: Option<&str>) -> String {
     }
 }
 
-fn runs(limit: usize, svc: &Services) -> J {
+/// The runs, newest first. A runs folder refused (a link at it or at the data folder, a share, ...)
+/// is that refusal, never "no runs"; one that is simply not there is no runs.
+fn runs(limit: usize, svc: &Services) -> Result<J, Failure> {
     let cfg = svc.runs_config();
     let mut going = 0;
     let host = RunHost { svc };
-    let listing = cli_runs::list(&cfg, &host, limit, |id, file, run, held| {
+    let listing = cli_runs::list_checked(&cfg, &host, limit, |id, file, run, held| {
         // A going run whose copy is gone is settled as it is listed (`settle_dead`: failed).
         let rewritten = run.stale(held) && run.pid.is_some() && matches!(settle_dead(&cfg, &host, id), Some(cli_runs::Settle::Rewritten(_)));
         let run = if rewritten { cli_runs::read_run(&cfg, &host, file).ok()? } else { run };
@@ -2663,7 +2636,7 @@ fn runs(limit: usize, svc: &Services) -> J {
         r.host_in_summary = guard::inside_by_text(&shown, &[svc.runs()]);
         let summary = r.summary();
         Some(obj! { "id" => id, "file" => core::lossy_os(shown.as_os_str()).0, "state" => r.state.map(RunState::word), "stale" => stale, "from" => r.from.as_str(), "to" => r.to.as_str(), "host" => r.host.as_str(), "address" => r.address.map(|a| a.to_string()), "summary" => summary })
-    });
+    })?;
     let skipped = match listing.skipped {
         0 => String::new(),
         1 => ", 1 file skipped (not a VibePerf run file)".to_string(),
@@ -2676,7 +2649,7 @@ fn runs(limit: usize, svc: &Services) -> J {
         (_, 0, _) => format!("No runs listed{skipped}."),
         (t, n, _) => format!("{t} run{}; the newest {n} listed, {going} of them going on{skipped}.", if t == 1 { "" } else { "s" }),
     };
-    J::result(summary, vec![("runs", J::Arr(listing.rows)), ("runs_total", J::from(total)), ("more", J::from(listing.more)), ("skipped", J::from(listing.skipped))])
+    Ok(J::result(summary, vec![("runs", J::Arr(listing.rows)), ("runs_total", J::from(total)), ("more", J::from(listing.more)), ("skipped", J::from(listing.skipped))]))
 }
 
 // ---------- info ----------

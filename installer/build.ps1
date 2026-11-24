@@ -1,7 +1,8 @@
-# Build the release exe and its installer: target\release\bundle\VibePerf_<version>_x64-setup.exe.
+# Build the release exes (VibePerf.exe and its command line, VibePerf-cli.exe) and their installer:
+# target\release\bundle\VibePerf_<version>_x64-setup.exe.
 # Never with dev hooks.
 #   build.ps1 [-Sign | -TestSign] [-SignConfig <sign.json>]
-# -Sign signs the exe, the uninstaller and the installer with the Certum certificate (sign.ps1;
+# -Sign signs both exes, the uninstaller and the installer with the Certum certificate (sign.ps1;
 # SimplySign Desktop connected); off by
 # default, and without it nothing is signed or checked for a signature. Every signature counts
 # against Certum's monthly cap: sign releases, not dev builds. Certum's Open Source certificate
@@ -88,7 +89,7 @@ foreach ($d in @($cargoHome, $fso.GetFolder($cargoHome).ShortPath)) { if (-not $
 
 Push-Location $root
 try {
-    cargo build --release --locked --config $remapConfig --bin vibeperf
+    cargo build --release --locked --config $remapConfig --bin vibeperf --bin vibeperf-cli
     if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
 } finally { Pop-Location }
 
@@ -96,16 +97,24 @@ $bundle = "$root\target\release\bundle"
 New-Item -ItemType Directory -Force $bundle | Out-Null
 $exe = "$bundle\VibePerf.exe"
 Copy-Item "$root\target\release\vibeperf.exe" $exe -Force
+$cli = "$bundle\VibePerf-cli.exe"
+Copy-Item "$root\target\release\vibeperf-cli.exe" $cli -Force
 # Signed before the check, so the check reads the exe that ships; sign.ps1 runs in its own Windows
-# PowerShell, as under makensis.
+# PowerShell, as under makensis. The command line exactly like the window's exe.
 if ($Sign) {
     & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PSScriptRoot\sign.ps1" -Config $SignConfig -File $exe
     if ($LASTEXITCODE -ne 0) { throw "signing the exe failed" }
+    & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PSScriptRoot\sign.ps1" -Config $SignConfig -File $cli
+    if ($LASTEXITCODE -ne 0) { throw "signing the command line failed" }
 }
 & "$PSScriptRoot\check.ps1" -Exe $exe
 if ($LASTEXITCODE -ne 0) { throw "the release exe lacks the LINK-1 guards: not bundled" }
 & "$PSScriptRoot\check.ps1" -Paths $exe
 if ($LASTEXITCODE -ne 0) { throw "the release exe holds a user name or build path: not bundled" }
+& "$PSScriptRoot\check.ps1" -Exe $cli
+if ($LASTEXITCODE -ne 0) { throw "the command line lacks the LINK-1 guards: not bundled" }
+& "$PSScriptRoot\check.ps1" -Paths $cli
+if ($LASTEXITCODE -ne 0) { throw "the command line holds a user name or build path: not bundled" }
 # VibePerf's licence and the third-party notices go next to the exe: notices.ps1 lists the crates
 # this build linked (Cargo.lock as committed) with their licence texts.
 $notices = "$bundle\THIRD-PARTY-NOTICES.txt"
@@ -125,15 +134,15 @@ try {
     Push-Location $PSScriptRoot
     try {
         AssertNsis
-        & $makensis /NOCONFIG /V2 "/DVERSION=$version" "/DVERSION4=$version4" "/DEXE=$exe" "/DLICENSE=$root\LICENSE" "/DNOTICES=$notices" "/DOUTFILE=$out" @signDefines app.nsi
+        & $makensis /NOCONFIG /V2 "/DVERSION=$version" "/DVERSION4=$version4" "/DEXE=$exe" "/DCLI=$cli" "/DLICENSE=$root\LICENSE" "/DNOTICES=$notices" "/DOUTFILE=$out" @signDefines app.nsi
         if ($LASTEXITCODE -ne 0) { throw "makensis failed" }
     } finally { Pop-Location }
 
-    # All three signed, by one certificate; valid (a trusted chain), or with -TestSign also the
+    # All four signed, by one certificate; valid (a trusted chain), or with -TestSign also the
     # test certificate's untrusted root (UnknownError).
     if ($Sign) {
         $signer = $null
-        foreach ($f in @($exe, $uninst, $out)) {
+        foreach ($f in @($exe, $cli, $uninst, $out)) {
             if (-not (Test-Path -LiteralPath $f -PathType Leaf)) { throw "-Sign: $f is missing" }
             $s = Get-AuthenticodeSignature -LiteralPath $f
             if (-not $s.SignerCertificate) { throw "-Sign: $f is not signed ($($s.Status))" }

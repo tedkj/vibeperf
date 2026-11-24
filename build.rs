@@ -15,7 +15,9 @@ fn main() {
 /// Delay-loaded (the install check's network, signature and certificate DLLs).
 const DELAYED: [&str; 3] = ["winhttp.dll", "wintrust.dll", "crypt32.dll"];
 
-/// The exe's icon, version information and manifest.
+/// The exes' icon, version information and manifest: the window's exe and the command line's
+/// (VibePerf-cli.exe, src/bin/vibeperf-cli.rs), each with its own name and description, the
+/// same icon, manifest (asInvoker), company and copyright.
 fn windows_resources() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
@@ -26,7 +28,7 @@ fn windows_resources() {
     n.resize(4, 0);
     let numeric = format!("{},{},{},{}", n[0], n[1], n[2], n[3]);
     let path = |f: &str| dir.join(f).display().to_string().replace('\\', "\\\\");
-    let rc = format!(
+    let rc = |description: &str, internal: &str, original: &str| format!(
         r#"#pragma code_page(65001)
 #include <winver.h>
 1 ICON "{icon}"
@@ -42,11 +44,11 @@ BEGIN
     BLOCK "040904B0"
     BEGIN
       VALUE "CompanyName", "Ted K. Johansen"
-      VALUE "FileDescription", "VibePerf"
+      VALUE "FileDescription", "{description}"
       VALUE "FileVersion", "{version}"
-      VALUE "InternalName", "VibePerf"
+      VALUE "InternalName", "{internal}"
       VALUE "LegalCopyright", "Ted K. Johansen"
-      VALUE "OriginalFilename", "VibePerf.exe"
+      VALUE "OriginalFilename", "{original}"
       VALUE "ProductName", "VibePerf"
       VALUE "ProductVersion", "{version}"
     END
@@ -60,8 +62,11 @@ END
         icon = path("app.ico"),
         manifest = path("app.manifest"),
     );
-    let out = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("app.rc");
-    std::fs::write(&out, rc).unwrap();
+    let out_dir = PathBuf::from(std::env::var("OUT_DIR").unwrap());
+    let out = out_dir.join("app.rc");
+    std::fs::write(&out, rc("VibePerf", "VibePerf", "VibePerf.exe")).unwrap();
+    let out_cli = out_dir.join("cli.rc");
+    std::fs::write(&out_cli, rc("VibePerf command line", "VibePerf-cli", "VibePerf-cli.exe")).unwrap();
     println!("cargo:rerun-if-changed=assets");
     // LINK-1: the loader takes the exe's static imports from System32 only, never from the exe's
     // own (per-user, writable) folder, which the elevated firewall helper also starts from.
@@ -70,8 +75,9 @@ END
         println!("cargo:rustc-link-arg=/DEPENDENTLOADFLAG:0x800");
         // The DLLs only About's install check uses load when it first runs, not at every start:
         // after `main`'s SetDefaultDllDirectories, so from System32 only (tests/pe.rs checks
-        // they are delay-loaded). The exe only; its unit-test build calls none of them, so the
-        // linker's "nothing to delay-load" (LNK4199) is not a warning there.
+        // they are delay-loaded). The exes only; their unit-test builds and the command line's
+        // exe call none of them, so the linker's "nothing to delay-load" (LNK4199) is not a
+        // warning there.
         for dll in DELAYED {
             println!("cargo:rustc-link-arg-bins=/DELAYLOAD:{dll}");
         }
@@ -79,4 +85,5 @@ END
         println!("cargo:rustc-link-arg-bins=/IGNORE:4199");
     }
     embed_resource::compile_for(&out, ["vibeperf"], embed_resource::NONE).manifest_required().unwrap();
+    embed_resource::compile_for(&out_cli, ["vibeperf-cli"], embed_resource::NONE).manifest_required().unwrap();
 }

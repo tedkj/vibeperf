@@ -17,6 +17,13 @@ doctest = false
 name = "vibeperf"
 path = "src/main.rs"
 
+# VibePerf-cli.exe, the command line for scripts and AI agents: a console program beside the
+# window's exe, that runs throughput tests as a client and reads the window's history (src/cli.rs).
+# It never serves. tests/pe.rs checks it is the one other bin.
+[[bin]]
+name = "vibeperf-cli"
+path = "src/bin/vibeperf-cli.rs"
+
 [features]
 # Startup hooks for measurements and live checks (VIBEPERF_DEV_*). Never in a shipped build.
 dev-hooks = []
@@ -71,6 +78,12 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_Memory",
     "Win32_System_Ole",
     "Win32_System_Registry",
+    # The command line's shared files (src/cli_core.rs, cli_guard.rs, cli_runs.rs): Windows' table
+    # of this logon session's connections (NetUseEnum, local, no packet), and files opened, made and
+    # renamed inside a folder held open (NtCreateFile, NtSetInformationFile).
+    "Win32_NetworkManagement_NetManagement",
+    "Wdk_Foundation",
+    "Wdk_Storage_FileSystem",
 ] }
 
 [build-dependencies]

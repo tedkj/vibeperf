@@ -28,6 +28,92 @@ Only the PCs you test with, your router and your DNS servers (for the latency un
 names), and getvibeware.com when you press About's "Check this install". No accounts, no ads, no
 telemetry.
 
+## From a script or an AI agent
+
+`VibePerf-cli.exe`, installed beside `VibePerf.exe` (by default in
+`%LOCALAPPDATA%\Programs\VibePerf`), is VibePerf for scripts and AI agents: a console program that
+answers with one JSON document on stdout (exit code 0 done, 1 not done, 2 wrong command line), so
+`$x = & VibePerf-cli.exe run 192.168.1.10` in PowerShell waits for it and captures the answer.
+`VibePerf-cli.exe help` describes every command, option, field and error code, so an agent that
+has never seen VibePerf can use it from that alone. Every answer says whether the command line ran
+`elevated` (it never elevates itself). `--out <file.json>` also writes the document to a file, on
+every outcome but a wrong command line; it is refused before any work when its name does not end
+in `.json`, when its folder does not exist, when it would land in VibePerf's own data folders (or,
+elevated, in Windows, Program Files or a Startup folder), or when a file is already there (unless
+`--overwrite`). A refusal carries a word in `error.state`, never advice.
+
+| Command | What it does |
+|---|---|
+| `help` | Every command, option, default, example and result field |
+| `version` | The app, its version, the contract version (2) and `elevated` |
+| `run <host[:port]> [--udp] [--reverse\|--both] [--streams 1-8] [--for 10s] [--rate 100M] [--no-latency] [--outside] [--private]` | One test against a machine running the other end, as the window's client does: each way's rate (the receiver's count, the sender's beside it), retransmitted bytes, UDP loss and jitter, the latency while the link is loaded with its grade, the link, the per-second series, and the window's One line and As text copies |
+| `start run ...`, `status <id>`, `stop <id>`, `runs` | The same test in the background, its answer so far, ending it early, and the list |
+| `info [--private]` | This PC's adapters and links: which networks count as its own, each link's speed, the addresses another PC reaches it at (the window's Reach me at), and whether the connection is metered |
+| `history [--host text] [--limit 20] [--private]` | The window's saved tests, newest first, read-only, to compare a new run with older ones |
+
+It is a client only. Serving (listening on a port other PCs can reach) stays in the window: start
+the other end there, with **Start server** on the other PC (it asks once for the firewall), or use
+any iperf3 server. A test floods every link it crosses, so `run` tests only machines on this PC's
+own network: an address on the subnet of an adapter that is up and is a hardware Ethernet or Wi-Fi
+adapter (or Hyper-V's virtual switch on one), reached on that adapter directly, and this PC itself.
+VPN, tunnel, PPP and mobile adapters don't count; a public address, a private range behind a VPN
+or a router, CGNAT and link-local need `--outside`. A name is looked up once, through Windows (a
+name of one label may go out by LLMNR or mDNS to every device on the local network, as for any app
+on this PC), the address class is judged on what it resolved to, and the test goes to exactly that
+address. One test at a time, foreground or background; `--for` is whole seconds, 10 s by default
+and 5 minutes at most, and at most 60 s on a metered connection; 1 to 8 streams; UDP from 1 kbit/s
+to 100 Gbit/s each way: the window's limits. A test that fails (nothing listening, the server busy)
+is a result with `outcome.why` as a code, not an error. Numbers the server sends that cannot be
+true (more received than this PC sent, lost above the packets counted) are left out and named in
+`peer_claim_rejected`, and where a rate is the server's own count the result says so
+(`counted_by`). IPv6 addresses that identify your network or a device (global ones, and ones built
+from a hardware address, as a router's link-local address often is) are masked, and the labels you
+gave tests in the window withheld, unless `--private`. The command line never adds to the window's
+history.
+
+A real run against this PC, where nothing listened, trimmed where it says `...`:
+
+```text
+> VibePerf-cli.exe run 127.0.0.1 --for 2s --no-latency
+{
+  "app": "vibeperf",
+  "version": "0.1.0-preview",
+  "contract": 2,
+  "elevated": false,
+  "command": "run",
+  "ok": true,
+  "result": {
+    "summary": "The test against 127.0.0.1 failed: nothing listens on port 5201 there (no VibePerf or iperf3 server runs).",
+    "one_line": "failed: nothing is listening on 127.0.0.1:5201 (connection refused) (2 s TCP)",
+    ...
+    "target": {
+      "host": "127.0.0.1",
+      "address": "127.0.0.1",
+      "zone": null,
+      "port": 5201,
+      "network": "loopback",
+      "outside_why": null
+    },
+    ...
+    "metered": false,
+    "phase": "done",
+    "elapsed_s": 0.0,
+    "outcome": {
+      "kind": "failed",
+      "at_s": null,
+      "why": "nothing_listening",
+      "reason": "nothing is listening on 127.0.0.1:5201 (connection refused)"
+    },
+    "directions": [],
+    ...
+  }
+}
+```
+
+It never opens a window or a dialog, never asks for administrator rights, never listens, never
+touches the firewall, never checks for updates, and never changes the window's settings, recent
+hosts or history. `VibePerf.exe` itself is unchanged.
+
 ## Download
 
 Get the installer from [Releases](https://github.com/tedkj/vibeperf/releases), or from
@@ -47,7 +133,7 @@ they are, so a reinstall finds them.
 
 | Folder | What it is |
 |--------|-----------|
-| `src/` | The app: iperf3's protocol, the client and the server, latency under load, the firewall helper. |
+| `src/` | The app: iperf3's protocol, the client and the server, latency under load, the firewall helper, and the command line (`cli.rs`, `bin/vibeperf-cli.rs`). |
 | `ui/` | The Slint interface (the VibeWare design system in `ui/vibeware/`). |
 | `assets/` | The icon and the manifest. |
 | `installer/` | The NSIS installer and its build script. |
@@ -61,7 +147,8 @@ You need a current stable Rust toolchain on Windows (the MSVC target).
 cargo build --release --locked
 ```
 
-The app is then at `target\release\vibeperf.exe`.
+The app is then at `target\release\vibeperf.exe`, its command line at
+`target\release\vibeperf-cli.exe`.
 
 ### Building the installer
 

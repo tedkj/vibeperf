@@ -28,6 +28,7 @@ pub mod proto;
 pub mod run;
 pub mod server;
 pub mod sock;
+pub mod store_lock;
 pub mod tcp;
 pub mod tcpinfo;
 pub mod text;

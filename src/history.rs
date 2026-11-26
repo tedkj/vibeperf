@@ -88,7 +88,7 @@ pub fn thread(path: PathBuf, events: Arc<Mutex<Vec<Event>>>, pending: Arc<std::s
     let (tx, rx) = channel::<HistoryChange>();
     let h = std::thread::Builder::new()
         .name("vibeperf-history".into())
-        .spawn(move || run(Store::new(path), rx, events, pending))
+        .spawn(move || run(Store::new(path).locked(), rx, events, pending))
         .expect("a thread");
     (tx, h)
 }

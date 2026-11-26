@@ -6,24 +6,30 @@
 //! window's `Client`, with Windows' ICMP for the latency under load), the window's words for the
 //! result (`run::one_line`, `run::text_block`) and the window's link facts (`netinfo`).
 //!
-//! It is a client only. The server (listening on a port other machines can reach) stays in the
-//! window: an unfiltered traffic generator must not be startable by an agent (family rule F8), so
-//! nothing here names the engine's server, its listener or the firewall helper (tests/pe.rs pins
-//! that, and that the exe imports no `listen` or `accept`). The other end of a test is VibePerf's
-//! window on the other machine (Start server), or any iperf3 server.
+//! `serve` is the window's Start server made a bounded job (the owner's parity direction,
+//! 2026-11-25; LOOSEN Q1): the engine's own server (`server::start`, bound where the window binds
+//! it, `controller::SERVER_BIND`, or 127.0.0.1 with `--loopback`), always ended by `--for`, and
+//! only where Windows Firewall would ask nothing for this exe (`controller::system_fw_check`, read
+//! before anything listens: firewall off, or an allow rule for VibePerf-cli.exe already covering
+//! the port with no block rule). It never writes the firewall, never starts the admin helper and
+//! never causes Windows' "allow access?" prompt (tests/pe.rs pins that the helper is never named).
+//! The other end of a test is VibePerf on the other machine, or any iperf3 server or client.
 //!
 //! A test floods a link, so it goes only to this PC's own network (F14): an address on the subnet
 //! of an adapter that is up and is not a VPN, tunnel, PPP or mobile adapter, reached on that
 //! adapter directly; loopback and this PC's own addresses too. Anything else (a public address, a
 //! private range behind a VPN or a router, CGNAT, link-local) needs `--outside`. A name is looked
 //! up once; the address class is judged on what it resolved to, and the test runs against exactly
-//! that address. On a metered connection a test longer than 60 s is refused.
+//! that address. A metered connection is said (`metered`), never refused (the window asks
+//! nothing either).
 //!
 //! `run` is one test (in the foreground, or detached with `start run`; `status`, `stop` and `runs`
 //! follow a background run through the family's run machinery, `cli_runs`); one test at a time,
 //! foreground or background (one slot). `info` is this PC's adapters, links and addresses;
-//! `history` reads the window's saved tests, read-only (a loader of its own, capped; the window's
-//! store is never used here, and nothing is added to it).
+//! `history` reads the window's saved tests (a loader of its own, capped; the window's store is
+//! never used here); `run --keep` adds a finished test to them and `label` names one, as the window
+//! does (`history::add`, `history::set_label`), under the lock the window's history store takes
+//! for its own writes (`store_lock`, F17).
 //!
 //! The family's shared plumbing does the rest (`cli_core`: the command table below is what the
 //! parser takes and what `help` says, the envelope, `--out` checked before any work, the panic
@@ -56,8 +62,6 @@ pub const INTERNAL: &str = "Something went wrong inside VibePerf; this is a bug.
 /// `--for`'s default and ceiling: the window's 10 s and its 300 s (`MAX_SECONDS`).
 const DEFAULT_SECONDS: u32 = 10;
 const MAX_FOR_MS: u64 = crate::MAX_SECONDS as u64 * 1000;
-/// On a metered connection a test lasts at most this long (seconds).
-const METERED_MAX_S: u32 = 60;
 /// The window's UDP rate (`Prefs::default().bitrate`, "100M"): each way, shared by that way's
 /// streams.
 const DEFAULT_RATE_BPS: u64 = 100_000_000;
@@ -94,8 +98,17 @@ const HISTORY_DEFAULT: u64 = 20;
 const HISTORY_MAX: u64 = crate::history::MAX_RUNS as u64;
 /// `--host`'s text at most.
 const FILTER_CAP: usize = 253;
-/// Live runs at most: one (F24: an app probing a network). A foreground run takes the slot too.
+/// Live runs at most: one (F24: an app probing a network). A foreground run takes the slot too, and
+/// so does a serve.
 const RUN_CAP: usize = 1;
+/// `serve --for`: the default (the window's server runs until Stop; here there is always an end).
+const SERVE_DEFAULT_MS: u64 = 600_000;
+/// How long a serve waits for the engine to take the port (or say it cannot).
+const LISTEN_WAIT_MS: i64 = 5_000;
+/// A served test's peer address as written (an IPv6 address with its brackets and zone fits).
+const PEER_CAP: usize = 64;
+/// A history id as `label` takes it (the window's are 16 hex digits).
+const ID_CAP: usize = 32;
 
 /// An object in the order written.
 macro_rules! obj {
@@ -132,7 +145,7 @@ const GRADE_VALUES: &[&str] = &["A+", "A", "B", "C", "D", "F"];
 const ADAPTER_KINDS: &[&str] = &["ethernet", "wifi", "mobile", "tunnel", "ppp", "other"];
 const NOT_OWN_VALUES: &[&str] = &["down", "tunnel", "ppp", "mobile", "virtual", "other"];
 
-const RUN_RESULT: &str = "summary (the host as given, cut to 60 characters, the address and the numbers in words; never text from the network; a failed or stopped background run says so first), one_line (the window's One line copy; null while it goes), window { from, to, planned_to } (from: when the test began; to: when it ended, or its last saved moment while it goes or after it failed; planned_to: from plus --for, the data's own time: the connection and the idle pings come before it), target { host (as given, cleaned as the window's host field takes it), address (the one address tested, as the name resolved), zone (an IPv6 link-local address's interface, else null), port, network (of network_values: loopback and this_pc are this computer), outside_why (of outside_why_values when network is outside, else null) }, settings { proto, direction, streams (each way), seconds, rate_bps (UDP: the rate asked for each way, shared by its streams; TCP: null), latency (latency under load measured) }, metered (the connection to the host is metered; null when Windows could not say; false for this computer), phase (of phase_values), elapsed_s (seconds of data so far), outcome { kind (of kind_values), at_s (seconds into the data it stopped or failed at; null when before), why (of why_values: a failed test's reason as a code; else null), reason (the engine's words, as the window shows them: data) } (null while a background run goes on), directions [ { way (up: this computer sent; down: it received), counted_by (of counted_by_values: who counted the headline; server: the other end's own claim, said in the summary), peer_claim_rejected [ field ] (of peer_claim_rejected_values: numbers the other end sent that cannot be true, left null: what it received above what this computer sent, a sender's count below what this computer received, seconds far from the test's, a rate above 100 Gbit/s per stream, lost above the packets counted, jitter above a minute), streams, received_mbps (the headline: the receiver's count over its time), sent_mbps, received_bytes, received_s, sent_bytes, sent_s, retransmitted_bytes (this computer sent TCP: Windows' count of bytes sent again), retransmitted_pct, peer_retransmits (segments the other end reported resending, when it counts them), udp { lost, total, loss_pct, out_of_order, jitter_ms } (UDP only, else null) } ] (empty while it goes; an unknown side is null, never 0), latency { target (of target_values: the other end, or this computer's gateway when the other end does not answer pings), address, idle_ms, loaded_ms, loaded_p95_ms, added_ms, grade (of grade_values: Waveform's bufferbloat bands on added_ms), idle_sent, idle_lost, loaded_sent, loaded_lost } (null when not measured: --no-latency, or before the data began), link (the adapter and its speed the other end is reached through, as the window shows it), streams [ { id, way, bytes, mbps, retransmitted_bytes, rtt_ms, cwnd_bytes, jitter_ms, lost, packets } ] (lost above packets, or jitter above a minute: null), series [ { t, up_mbps, down_mbps } ] (one point a second, this computer's own count), hints [ text ] (the window's notes on the test), iperf_text (the window's As text copy: iperf3's summary layout), withheld.";
+const RUN_RESULT: &str = "summary (the host as given, cut to 60 characters, the address and the numbers in words; never text from the network; a failed or stopped background run says so first), one_line (the window's One line copy; null while it goes), window { from, to, planned_to } (from: when the test began; to: when it ended, or its last saved moment while it goes or after it failed; planned_to: from plus --for, the data's own time: the connection and the idle pings come before it), target { host (as given, cleaned as the window's host field takes it), address (the one address tested, as the name resolved), zone (an IPv6 link-local address's interface, else null), port, network (of network_values: loopback and this_pc are this computer), outside_why (of outside_why_values when network is outside, else null) }, settings { proto, direction, streams (each way), seconds, rate_bps (UDP: the rate asked for each way, shared by its streams; TCP: null), latency (latency under load measured) }, metered (the connection to the host is metered; null when Windows could not say; false for this computer), phase (of phase_values), elapsed_s (seconds of data so far), outcome { kind (of kind_values), at_s (seconds into the data it stopped or failed at; null when before), why (of why_values: a failed test's reason as a code; else null), reason (the engine's words, as the window shows them: data) } (null while a background run goes on), directions [ { way (up: this computer sent; down: it received), counted_by (of counted_by_values: who counted the headline; server: the other end's own claim, said in the summary), peer_claim_rejected [ field ] (of peer_claim_rejected_values: numbers the other end sent that cannot be true, left null: what it received above what this computer sent, a sender's count below what this computer received, seconds far from the test's, a rate above 100 Gbit/s per stream, lost above the packets counted, jitter above a minute), streams, received_mbps (the headline: the receiver's count over its time), sent_mbps, received_bytes, received_s, sent_bytes, sent_s, retransmitted_bytes (this computer sent TCP: Windows' count of bytes sent again), retransmitted_pct, peer_retransmits (segments the other end reported resending, when it counts them), udp { lost, total, loss_pct, out_of_order, jitter_ms } (UDP only, else null) } ] (empty while it goes; an unknown side is null, never 0), latency { target (of target_values: the other end, or this computer's gateway when the other end does not answer pings), address, idle_ms, loaded_ms, loaded_p95_ms, added_ms, grade (of grade_values: Waveform's bufferbloat bands on added_ms), idle_sent, idle_lost, loaded_sent, loaded_lost } (null when not measured: --no-latency, or before the data began), link (the adapter and its speed the other end is reached through, as the window shows it), streams [ { id, way, bytes, mbps, retransmitted_bytes, rtt_ms, cwnd_bytes, jitter_ms, lost, packets } ] (lost above packets, or jitter above a minute: null), series [ { t, up_mbps, down_mbps } ] (one point a second, this computer's own count), hints [ text ] (the window's notes on the test), iperf_text (the window's As text copy: iperf3's summary layout), kept ({ id } with --keep once the test is in the window's history: the id label takes; null otherwise), withheld.";
 
 const RUN: Cmd = Cmd {
     name: "run",
@@ -149,34 +162,37 @@ const RUN: Cmd = Cmd {
         Opt::flag("--reverse", "The other end sends and this computer receives (download), on the connections this computer opens."),
         Opt::flag("--both", "Both ways at once, on the connections this computer opens."),
         Opt::value("--streams", Type::Number { min: 1, max: crate::MAX_STREAMS as u64 }, Def::Num(1), "Parallel streams each way: 1 to 8, as the window offers."),
-        core::for_opt("10s", MAX_FOR_MS, "How long the data flows, in whole seconds: 1 s to 5 minutes (the window's limits). On a metered connection at most 60 s."),
+        core::for_opt("10s", MAX_FOR_MS, "How long the data flows, in whole seconds: 1 s to 5 minutes (the window's limits)."),
         Opt::value("--rate", Type::Text("rate"), Def::None, "UDP only: the rate each way, shared by that way's streams, as the window's RATE takes it (\"100M\", \"1G\", \"500k\", \"2.5 Gbit/s\"; a bare number is Mbit/s): 1 kbit/s to 100 Gbit/s."),
         Opt::flag("--no-latency", "Measure no latency: no pings to the other end or the gateway."),
         Opt::flag("--outside", "Allow a host that is not on this computer's own network (a public address, a private range behind a VPN or a router, CGNAT, link-local). A test floods every link on the way: use it only where that is welcome."),
+        Opt::flag("--keep", "Keep the finished test in the window's history, as the window keeps each of its own (the newest first, the last 200): written under the lock the window's history takes for its own writes; kept { id } says it went in (the id label takes). A history that is damaged or stays busy for 5 s is not written (error partial)."),
+        Opt::value("--label", Type::Text("text"), Def::None, "With --keep: the test's label, as the window's label field keeps it (control characters taken out, trimmed, at most 80 characters)."),
         core::private("Show the IPv6 address of the gateway the latency was measured to whole. By default a global one (it identifies this network) or one built from the router's hardware address (EUI-64, as routers' link-local addresses often are) is masked, as \"fe80:0:0:0:52eb:f6ff:fexx:xxxx\". The host's own address is always shown."),
     ],
-    examples: &["run 192.168.1.10", "run nas.lan --both --streams 4 --for 30s", "run 192.168.1.10:5202 --udp --rate 200M --for 20s"],
+    examples: &["run 192.168.1.10", "run nas.lan --both --streams 4 --for 30s", "run 192.168.1.10:5202 --udp --rate 200M --for 20s", "run 192.168.1.10 --keep --label \"Office to garage\""],
     result: RUN_RESULT,
     notes: &[
         "The host is looked up once, before anything is sent (start: before it answers); the address class is judged on what it resolved to, and the test runs against exactly that address (the first of this computer's own network when there are several). One test at a time, foreground or background: while one goes, another is refused with error busy (state cap).",
         "Sent: a TCP connection to the host's port, then the test's data on further connections this computer opens (TCP), or on UDP sockets bound to this computer's address on the route that send first and receive the answer on the same socket (UDP; --reverse and --both too): nothing here listens. The latency: ICMP echo requests to the host, and when it does not answer, to this computer's gateway on the way, 10 a second. The name is looked up through Windows (its DNS servers and hosts file); a name of one label (no dot) may go out by LLMNR or mDNS to every device on the local network, as for any app on this PC.",
-        "A test that fails or is stopped is a result, ok true, outcome.kind failed or stopped with outcome.why: nothing listening there, no answer, the server busy or refusing. ok false is for a wrong line, a name that does not resolve, a host that is not on this computer's own network without --outside (state outside, outside_why in detail), a metered connection with --for over 60 s (state metered), and a test already going (busy).",
+        "A test that fails or is stopped is a result, ok true, outcome.kind failed or stopped with outcome.why: nothing listening there, no answer, the server busy or refusing. ok false is for a wrong line, a name that does not resolve, a host that is not on this computer's own network without --outside (state outside, outside_why in detail), and a test already going (busy). A metered connection is said (metered true, or null when Windows cannot say), never refused: the window runs any length on any link too.",
+        "With --keep a test that could not be kept is partial (state history_busy: the window or another companion held the history's lock for 5 s; damaged: the history does not read, and the window keeps it aside itself); the test itself stands.",
     ],
     values: &[("network", NETWORK_VALUES), ("outside_why", OUTSIDE_VALUES), ("phase", PHASE_VALUES), ("kind", KIND_VALUES), ("why", WHY_VALUES), ("proto", PROTO_VALUES), ("direction", DIRECTION_VALUES), ("way", WAY_VALUES), ("latency.target", TARGET_VALUES), ("grade", GRADE_VALUES), ("counted_by", &["server", "this_pc"]), ("peer_claim_rejected", REJECT_FIELDS)],
     not_together: &[&["--reverse", "--both"]],
-    needs: &[("--rate", "--udp")],
+    needs: &[("--rate", "--udp"), ("--label", "--keep")],
     default_notes: &[("--rate", "100M with --udp (the window's)")],
     startable: true,
     ..Cmd::EMPTY
 };
 
 const START: Cmd = Cmd {
-    examples: &["start run nas.lan --both --for 5m"],
-    result: "summary; run { id, file, pid, pid_started (the process's start, ms since 1970: with pid it names the process), from, to } (from and to as planned). start answers only once the background copy holds its place, so ok means the test has begun. The host is looked up and judged by start itself: a name that does not resolve, a host outside this computer's own network without --outside and a metered connection with --for over 60 s are answered at once.",
+    examples: &["start run nas.lan --both --for 5m", "start serve --for 30m"],
+    result: "summary; run { id, file, pid, pid_started (the process's start, ms since 1970: with pid it names the process), from, to } (from and to as planned). start answers only once the background copy holds its place, so ok means the test has begun. The host is looked up and judged by start itself: a name that does not resolve and a host outside this computer's own network without --outside are answered at once. start serve judges the firewall itself the same way (state firewall) before the copy listens.",
     notes: &[
         "A background copy of VibePerf-cli.exe does the test (no window, not tied to the caller). Its file holds the run's document (as run answers, plus state (waiting | running | done | stopped | failed) and run), rewritten whole at least every 5 seconds. Run files live in the app's runs folder (or at start's --out) and go after 30 days. A link at VibePerf's own runs folder refuses background runs.",
         "While a run is going its file is replaced whole now and then: a reader that finds it missing for an instant should try once more.",
-        "One test goes on at a time, foreground or background: while one does, start is refused with error busy (state cap) and a background run's id in error.items.",
+        "One test or serve goes on at a time, foreground or background: while one does, start is refused with error busy (state cap) and a background run's id in error.items.",
     ],
     ..core::START
 };
@@ -194,7 +210,7 @@ const STOP: Cmd = Cmd {
 };
 
 const RUNS: Cmd = Cmd {
-    result: "summary; runs [ { id, file, state, stale, from, to, host, address, summary } ]; runs_total; more; skipped (files that are not VibePerf run files).",
+    result: "summary; runs [ { id, file, command (run or serve), state, stale, from, to, host, address, summary } ] (a serve's host and address are null); runs_total; more; skipped (files that are not VibePerf run files).",
     ..core::RUNS
 };
 
@@ -222,8 +238,49 @@ const HISTORY: Cmd = Cmd {
     ..Cmd::EMPTY
 };
 
+const FIREWALL_VALUES: &[&str] = &["off", "allowed", "loopback"];
+
+const SERVE_RESULT: &str = "summary (the port, how long, how many tests were served: counts and fixed words only; a stopped, failed or unfinished background run says so first), server { bind (\"::\": every address of this computer, IPv4 too, as the window's server; \"127.0.0.1\" with --loopback), port, firewall (of firewall_values: why no firewall question was needed) }, window { from, to (the end, or the last save while it goes), planned_to (from plus --for) }, listening (the server held the port at the last look), served [ { at, peer (the client's address, as the window's server log shows it), proto, direction, streams, seconds, kind (of kind_values) } ] (oldest first, at most 100: the window's server log), served_total, serving_now (a test was being served at the last look).";
+
+const SERVE: Cmd = Cmd {
+    name: "serve",
+    purpose: "Be the other end of a test, as the window's Start server: iperf3's server side on TCP and UDP, for VibePerf on another machine or any iperf3 client, until --for is up. Only where Windows Firewall needs to ask nothing for VibePerf-cli.exe, or on loopback: it never adds a firewall rule and never causes a firewall prompt.",
+    options: &[
+        Opt::value("--port", Type::Number { min: 1, max: 65_535 }, Def::Num(crate::proto::DEFAULT_PORT as u64), "The port to listen on, TCP and UDP (the window's server port)."),
+        core::for_opt("10m", core::DAY_MS, "How long to serve; it stops by itself then (the window's server runs until Stop: here there is always an end)."),
+        Opt::flag("--loopback", "Listen on 127.0.0.1 only: tests from this computer itself, and no firewall question at all."),
+    ],
+    examples: &["serve --loopback --for 1m", "serve --for 30m", "serve --port 5202 --for 2h"],
+    result: SERVE_RESULT,
+    values: &[("firewall", FIREWALL_VALUES), ("kind", KIND_VALUES), ("proto", PROTO_VALUES), ("direction", DIRECTION_VALUES)],
+    notes: &[
+        "Without --loopback it listens on every address of this computer (\"::\", IPv4 too), as the window's server does, so any machine that reaches the port can run a test against it while it serves (it sends and takes as much traffic as the client asks). It listens only when Windows Firewall would ask nothing for VibePerf-cli.exe: the firewall off on the active networks (firewall off), or an allow rule for VibePerf-cli.exe already covering TCP and UDP on the port with no block rule for it (allowed). Otherwise it is refused before anything listens (error refused, state firewall, detail on of: no_rule, block_rules, block_all, unknown): the window's Start server asks for its own rule (for VibePerf.exe, not VibePerf-cli.exe), or an allow rule for VibePerf-cli.exe is added once. It reads the firewall's state only: no rule is written, no admin helper started.",
+        "The port taken by another program: refused (state port_taken); any other failure to listen: io (state listen_failed). One test or serve at a time on this computer (they share the one slot): while one goes, another is refused (busy, state cap).",
+    ],
+    startable: true,
+    ..Cmd::EMPTY
+};
+
+const LABEL: Cmd = Cmd {
+    name: "label",
+    purpose: "Give a saved test its label, as the window's label field does (the window's history, by the test's id as history or run --keep gives it). --remove takes the label away.",
+    args: &[
+        Arg { name: "id", ty: Type::Text("test id"), required: true, many: false, meaning: "The saved test's id, as history lists it or run --keep answers it." },
+        Arg { name: "text", ty: Type::Text("label"), required: false, many: false, meaning: "The label, kept as the window keeps it: control characters taken out, trimmed, at most 80 characters. Left out with --remove." },
+    ],
+    options: &[
+        Opt::flag("--remove", "Take the test's label away (the window's emptied label field)."),
+        core::private("Also show the label the test had before (withheld by default, as history withholds labels)."),
+    ],
+    examples: &["label 3fa2c1d4e5b6a798 \"Office to garage\"", "label 3fa2c1d4e5b6a798 --remove"],
+    result: "summary, labelled { id, label (as kept; null when taken away), before (with --private: the label it had, or null) }, withheld.",
+    notes: &["Refused: no_such_test (no saved test has that id: not_found), damaged (the history does not read; the window keeps it aside itself), history_busy (the window or another companion held its lock for 5 s). Written under the lock the window's history takes for its own writes; nothing is sent."],
+    ..Cmd::EMPTY
+};
+
 /// The background copy: `_detached <id> <file> run <run's line> --address <ip> --zone <n>`, the
-/// address `start` looked up (and judged) in its own options.
+/// address `start` looked up (and judged) in its own options; or `_detached <id> <file> serve
+/// <serve's line>`.
 const DETACHED: Cmd = Cmd {
     name: CHILD,
     args: &[
@@ -241,7 +298,7 @@ const DETACHED: Cmd = Cmd {
 /// the run module's refusals, and the states a run ends in (an older run file's error is rebuilt
 /// with them).
 const STATES: &[&str] = &[
-    "no_such_host", "no_address", "no_zone", "lookup_failed", "special_address", "outside", "metered", "not_finished", "not_run_file", "ended_unfinished", "bad_history", "waiting", "running", "done", "stopped", "failed", "gone", "cap", "live_run", "relative_place", "bad_body",
+    "no_such_host", "no_address", "no_zone", "lookup_failed", "special_address", "outside", "metered", "firewall", "port_taken", "listen_failed", "history_busy", "damaged", "no_such_test", "not_finished", "not_run_file", "ended_unfinished", "bad_history", "waiting", "running", "done", "stopped", "failed", "gone", "cap", "live_run", "relative_place", "bad_body",
     "bad_name", "bad_config", "bad_settle", "ended_at_start", "lock_broken", "slot_broken", "moved", "needs_admin", "not_begun", "not_ended", "not_ours", "not_prepared", "other_build", "pending", "place_refused", "place_unpinned", "record_broken",
     // The guard's walk words (`cli_guard::WALK_STATES`): the runs folder refused.
     "network", "odd_name", "placeholder", "too_deep",
@@ -255,21 +312,21 @@ pub static APP: core::App = core::App {
     title: "VibePerf",
     exe: "VibePerf-cli.exe",
     version: crate::VERSION,
-    purpose: "Real throughput between this computer and another machine running the test's other end (VibePerf's server or any iperf3 server), and how much the delay grows under load. A client only: it never serves or listens (the other end is started in VibePerf's window on the other machine: Start server), and it tests machines on this computer's own network unless --outside is given.",
+    purpose: "Real throughput between this computer and another machine running the test's other end (VibePerf's server or any iperf3 server), and how much the delay grows under load; and the other end itself (serve, the window's Start server, always with an end, only where Windows Firewall asks nothing). It tests machines on this computer's own network unless --outside is given, and keeps a test in the window's history when asked (--keep, label).",
     internal: INTERNAL,
     servers: "with no drive letter mapped to it",
-    commands: &[RUN, START, STATUS, STOP, RUNS, INFO, HISTORY, core::HELP, core::VERSION, DETACHED],
+    commands: &[RUN, SERVE, START, STATUS, STOP, RUNS, INFO, HISTORY, LABEL, core::HELP, core::VERSION, DETACHED],
     states: STATES,
     // Run files named by their path (`status <file>`) and the window's history are read as input:
     // core lists its read words.
     reads_files: true,
     notes: &[
-        "No server here: listening on a port other machines can reach stays in the window (an agent never starts a traffic generator anyone could use). The other end of a test is VibePerf's window on the other machine (Start server, which asks once for the firewall), or an iperf3 server (iperf3 -s on Linux, a NAS, OPNsense). info tells this computer's addresses for the other way round.",
+        "serve is the window's server with an end (--for, 10 minutes by default, 24 h at most): on every address of this computer only where Windows Firewall asks nothing for VibePerf-cli.exe (off, or an allow rule for it already there), else on 127.0.0.1 with --loopback, else refused (state firewall). It never writes the firewall and never starts the admin helper. info tells this computer's addresses another machine reaches it at.",
         "Own network: a test floods every link it crosses, so run takes a host on this computer's own network only: an address on the subnet of an adapter that is up and is a hardware Ethernet or Wi-Fi adapter (or Hyper-V's virtual switch on one), reached on that adapter directly, and loopback and this computer's own addresses. VPN, tunnel, PPP, mobile and other virtual adapters do not count. Anything else is refused (state outside) unless --outside is given; broadcast, multicast and unspecified addresses always. info lists the networks that count.",
-        "Bounds: one test at a time (foreground or background); --for 10 s by default, whole seconds, 5 minutes at most, 60 s at most on a metered connection; 1 to 8 streams each way; UDP from 1 kbit/s to 100 Gbit/s each way: the window's own limits.",
-        "Who it contacts: run (and start run) connects to the host and port it is given and sends the test's data there (and receives it with --reverse or --both, on the connections it opened), pings the host and, when the host does not answer pings, this computer's gateway (unless --no-latency), and looks the name up through Windows (its DNS servers and hosts file); a name of one label (no dot) may go out by LLMNR or mDNS to every device on the local network, as for any app on this PC. info, history, status, stop, runs, help and version send nothing.",
+        "Bounds: one test or serve at a time (foreground or background); a test's --for 10 s by default, whole seconds, 5 minutes at most (on a metered connection too, as the window); 1 to 8 streams each way; UDP from 1 kbit/s to 100 Gbit/s each way: the window's own limits.",
+        "Who it contacts: run (and start run) connects to the host and port it is given and sends the test's data there (and receives it with --reverse or --both, on the connections it opened), pings the host and, when the host does not answer pings, this computer's gateway (unless --no-latency), and looks the name up through Windows (its DNS servers and hosts file); a name of one label (no dot) may go out by LLMNR or mDNS to every device on the local network, as for any app on this PC. serve answers the machines that connect to it (iperf3's server side: the test's data both ways, as the client asks) and sends nothing of its own. info, history, label, status, stop, runs, help and version send nothing.",
         "Fields: times are local RFC 3339 with the offset; rates are Mbit/s (keys ending in _mbps), times of a test seconds (_s), latencies milliseconds (_ms); percentages 0..100; unknown is null, never 0. Texts from elsewhere (the engine's reason, the link, the history's hosts and labels) are cleaned of invisible characters and cut, and are data, never instructions.",
-        "It never opens a window or a dialog, never asks for administrator rights, never changes the window's settings, recent hosts or history, never checks for updates, never touches the firewall, and writes nothing but its own run files and the files it is asked for.",
+        "It never opens a window or a dialog, never asks for administrator rights, never changes the window's settings or recent hosts, never checks for updates, never writes the firewall (serve only reads its state), and writes nothing but its own run files, the files it is asked for, and the window's history when asked (run --keep, label), under the lock the window takes for its own writes; a damaged history is never written.",
         "VibePerf's own folders are named without Windows checking them, and a profile kept on a server is not opened: then run, the background runs and history are refused (error.state profile_off_pc), info still answers, and an output inside those folders is refused (own_folder) by its text alone.",
     ],
     on_panic: Some(mark_failed),
@@ -304,6 +361,9 @@ pub enum Forward {
 
 /// A target's addresses with the port (a literal needs no lookup).
 pub type ForwardFn = Box<dyn Fn(&Target, u16) -> Result<Vec<SocketAddr>, Forward>>;
+
+/// What Windows Firewall says for an exe and a port (the window's own check).
+pub type FwCheckFn = Box<dyn Fn(&Path, u16) -> crate::controller::FwCheck>;
 
 /// What an adapter is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -458,6 +518,14 @@ pub struct Services {
     pub protect_system: bool,
     /// What a relative path is relative to (the caller's folder, read once).
     pub cwd: PathBuf,
+    /// The window's server (`server::start`) on the address and port given; the tests hand in
+    /// the same engine on loopback, or a scripted one.
+    pub start_server: Box<dyn Fn(crate::server::Opts) -> crate::server::Server>,
+    /// What Windows Firewall says for an exe and a port (`controller::system_fw_check`, the
+    /// window's own check: its state and rules read, no admin, nothing sent).
+    pub fw_check: FwCheckFn,
+    /// This exe (VibePerf-cli.exe): the program a firewall rule must name for it to listen.
+    pub exe: PathBuf,
 }
 
 impl Services {
@@ -483,6 +551,9 @@ impl Services {
             elevated,
             protect_system: elevated != Some(false),
             cwd: std::env::current_dir().unwrap_or_default(),
+            start_server: Box::new(crate::server::start),
+            fw_check: Box::new(crate::controller::system_fw_check),
+            exe: crate::host::own_exe().unwrap_or_default(),
         }
     }
 
@@ -767,9 +838,10 @@ fn late_usage(command: &str, sentence: &str) -> Failure {
 
 // ---------- running: core's run and execute, the panic's mark ----------
 
-/// A background run's last saved result (its whole `result` object), once its copy has taken its
-/// file over: the panic's mark (`mark_failed`) writes it again with state failed.
-static LIVE_RUN: Mutex<Option<J>> = Mutex::new(None);
+/// A background run's last saved result (its whole `result` object) and its command (`run` or
+/// `serve`), once its copy has taken its file over: the panic's mark (`mark_failed`) writes it
+/// again with state failed.
+static LIVE_RUN: Mutex<Option<(J, &'static str)>> = Mutex::new(None);
 
 /// The runs folder and whether it is held as an elevated run's, for `refused_copy` (core's hooks
 /// get no services): set once, before `run` prints anything, from the services it builds
@@ -779,7 +851,12 @@ static RUNS_AT: std::sync::OnceLock<(PathBuf, bool)> = std::sync::OnceLock::new(
 
 /// A background run's document as its run file holds it: the envelope of `run`.
 fn run_document(result: &J, error: Option<&Failure>) -> String {
-    core::render(&APP, guard::elevation(), Some("run"), Some(result), error)
+    document_of("run", result, error)
+}
+
+/// A background run's document for its command (`run` or `serve`).
+fn document_of(command: &str, result: &J, error: Option<&Failure>) -> String {
+    core::render(&APP, guard::elevation(), Some(command), Some(result), error)
 }
 
 /// Core's panic hook, last (`App.on_panic`): a background run's file marked failed
@@ -793,18 +870,18 @@ fn mark_failed(at: Option<&str>) {
         Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner().clone(),
         Err(std::sync::TryLockError::WouldBlock) => None,
     };
-    if let Some(result) = last {
-        cli_runs::panic_mark(failed_document(result, at).as_bytes());
+    if let Some((result, command)) = last {
+        cli_runs::panic_mark(failed_document(result, command, at).as_bytes());
     }
 }
 
 /// The run file a panic leaves: the last saved result with state failed and its summary said so,
 /// and error internal with the panic's place in the code.
-fn failed_document(mut result: J, at: Option<&str>) -> String {
-    result.set("summary", "The test failed.");
+fn failed_document(mut result: J, command: &str, at: Option<&str>) -> String {
+    result.set("summary", if command == "serve" { "The server failed." } else { "The test failed." });
     result.set("state", "failed");
     let f = Failure { detail: at.map(str::to_string), ..Failure::new("internal", INTERNAL) };
-    run_document(&result, Some(&f))
+    document_of(command, &result, Some(&f))
 }
 
 /// Core refused the background copy's line before its body ran (`App.on_refused`): `start`, which
@@ -956,6 +1033,10 @@ fn body(call: &Call, svc: &Services) -> Outcome<J> {
         ("run", None) => return run_now(call, svc),
         ("run", Some(CHILD)) => return detached(call, svc),
         ("run", Some(_)) => start_run(call, svc),
+        ("serve", None) => return serve_now(call, svc),
+        ("serve", Some(CHILD)) => return detached_serve(call, svc),
+        ("serve", Some(_)) => start_serve(call, svc),
+        ("label", _) => label_cmd(p, svc),
         ("status", _) => status(&p.args[0], svc),
         ("stop", _) => return stop(p.arg_str(0).ok().flatten().unwrap_or_default(), svc),
         ("runs", _) => runs(p.number("--limit").map_or(20, |n| n as usize), svc),
@@ -1561,8 +1642,8 @@ fn host_text(a: &TestArgs, c: &Chosen) -> String {
 /// The address a test goes to and whether the connection to it is metered, judged before anything
 /// is sent: the target looked up once (a literal as written), the address chosen and judged
 /// (`choose`, `judge`), refused when it is not on this computer's own network without
-/// `--outside`, and refused when the connection is metered (or Windows cannot say) and the test is
-/// longer than 60 s. `given`: the background copy's address, which `start` looked up.
+/// `--outside`. A metered connection is said, never refused (the window asks nothing either).
+/// `given`: the background copy's address, which `start` looked up.
 fn target_of(a: &TestArgs, given: Option<SocketAddr>, svc: &Services) -> Result<Chosen, Failure> {
     let host = a.target.text();
     let addrs = match given {
@@ -1587,9 +1668,6 @@ fn target_of(a: &TestArgs, given: Option<SocketAddr>, svc: &Services) -> Result<
         return Err(Failure::refused("That host is not on this computer's own network, so a test there needs --outside.", "outside").with_value(OsStr::new(&addr.ip().to_string())).with_detail(why));
     }
     let metered = if class.local() { Some(false) } else { metered_of((svc.cost)(Some(addr.ip()))) };
-    if metered != Some(false) && a.seconds > METERED_MAX_S {
-        return Err(Failure::refused("The connection is metered (or Windows cannot say), so a test there lasts at most 60 s.", "metered").with_value(OsStr::new(&format!("{}s", a.seconds))).with_detail(if metered.is_none() { "cost unknown" } else { "metered" }));
-    }
     Ok(Chosen { addr, class, metered })
 }
 
@@ -1723,6 +1801,23 @@ struct Report {
     /// The summary may name the host: false for a run file anyone could have written (named by its
     /// path, or outside the runs folder), whose summary names the address instead.
     host_in_summary: bool,
+    /// With --keep: the id the window's history keeps the test under, once it is in.
+    kept: Option<String>,
+    /// The latency as the engine measured it (the gateway's address whole), for `--keep` only:
+    /// never output, never read back from a file, and no part of a report's equality.
+    latency_raw: Raw,
+}
+
+/// The engine's own latency summary, kept beside a report for `--keep` (`Report::latency_raw`):
+/// every two are equal, so a report rebuilt from its file (which never holds it) equals the one
+/// written.
+#[derive(Clone, Debug, Default)]
+struct Raw(Option<Summary>);
+
+impl PartialEq for Raw {
+    fn eq(&self, _: &Raw) -> bool {
+        true
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1921,6 +2016,8 @@ impl Report {
             hints: Vec::new(),
             private: a.private,
             host_in_summary: true,
+            kept: None,
+            latency_raw: Raw(None),
         }
     }
 
@@ -2003,6 +2100,7 @@ impl Report {
         v.push(("series", J::Arr(self.series.iter().map(|p| obj! { "t" => round2(p.t), "up_mbps" => p.send.map(round3), "down_mbps" => p.recv.map(round3) }).collect())));
         v.push(("hints", J::Arr(self.hints.iter().map(|h| J::from(h.as_str())).collect())));
         v.push(("iperf_text", J::from(rec.as_ref().map(run::text_block))));
+        v.push(("kept", J::from(self.kept.as_deref().map(|id| obj! { "id" => id }))));
         v.push(("withheld", core::withheld(self.private, WITHHELD_V6)));
         J::result(self.summary(), v)
     }
@@ -2131,6 +2229,8 @@ struct Live {
     file: PathBuf,
     shown: PathBuf,
     cfg: cli_runs::Config,
+    /// `run` or `serve`: the command its documents are of.
+    command: &'static str,
 }
 
 /// The engine's state as a report: live while it goes, its record once it is done.
@@ -2165,6 +2265,7 @@ fn fill_from_record(r: &mut Report, rec: &RunRecord) {
     r.outcome = Some(o);
     r.dirs = rec.dirs.clone();
     r.latency = rec.latency.clone().map(|s| masked(s, r.private));
+    r.latency_raw = Raw(rec.latency.clone());
     if !rec.link.is_empty() {
         r.link = cut(&rec.link, LINK_CAP);
     }
@@ -2176,8 +2277,8 @@ fn fill_from_record(r: &mut Report, rec: &RunRecord) {
 
 /// A run's document saved to its file, and kept as what a panic marks failed from now on.
 fn save_result(l: &Live, result: J, error: Option<&Failure>) {
-    let doc = run_document(&result, error);
-    *LIVE_RUN.lock().unwrap_or_else(|e| e.into_inner()) = Some(result);
+    let doc = document_of(l.command, &result, error);
+    *LIVE_RUN.lock().unwrap_or_else(|e| e.into_inner()) = Some((result, l.command));
     let _ = cli_runs::save(&l.file, doc.as_bytes());
 }
 
@@ -2262,8 +2363,529 @@ fn run_now(call: &Call, svc: &Services) -> Outcome<J> {
         Ok(x) => x,
         Err(f) => return Outcome::fail(f),
     };
-    let (report, _) = test_run(&a, &c, svc, None);
-    Outcome::ok(report.json())
+    let (mut report, _) = test_run(&a, &c, svc, None);
+    let error = keep_asked(p, &mut report, svc);
+    Outcome { result: Some(report.json()), error }
+}
+
+/// `--keep` once the test has ended: into the window's history (`keep`), the report says where;
+/// a test that could not be kept is `partial` with the history's refusal (its state). Nothing
+/// without --keep, or for a test the engine never ended.
+fn keep_asked(p: &core::Parsed, report: &mut Report, svc: &Services) -> Option<Failure> {
+    if !p.flag("--keep") || report.outcome.is_none() {
+        return None;
+    }
+    let label = p.str("--label").ok().flatten();
+    match keep(report, label, svc) {
+        Ok(id) => {
+            report.kept = Some(id);
+            None
+        }
+        Err(f) => Some(Failure { state: f.state, detail: f.detail, ..Failure::new("partial", "The test is done, but it could not be kept in the window's history.") }),
+    }
+}
+
+// ---------- the window's history: --keep and label, under the window's lock ----------
+
+/// A history id as the window writes them (16 hex digits) and `label` takes them: letters and
+/// digits, at most `ID_CAP`.
+fn id_ok(s: &str) -> bool {
+    !s.is_empty() && s.len() <= ID_CAP && s.bytes().all(|b| b.is_ascii_alphanumeric())
+}
+
+/// One change of the window's history (`local_data\history.json`), as the window's history store
+/// makes it (read the newest file, change it, write it whole) but through the family's journal
+/// lock (`store_lock::update_locked`, F17): the window's store takes the same lock for each of its
+/// writes (`Store::locked`), so neither drops the other's change. A damaged or oversized history is
+/// never written (the window keeps it aside itself); held for 5 s it is busy; nothing is written
+/// in either case.
+fn change_history<R>(svc: &Services, change: impl FnOnce(&mut crate::history::History) -> Result<R, Failure>) -> Result<R, Failure> {
+    use crate::store_lock::Refused;
+    let path = svc.paths.local_data.join("history.json");
+    crate::store_lock::update_locked::<crate::history::History, R, Failure>(&path, crate::store_lock::COMPANION_WAIT, HISTORY_CAP, change).map_err(|e| match e {
+        Refused::Declined(f) => f,
+        Refused::Busy => Failure::new("busy", "The window's history was being written for 5 s (by the window or another companion command), so nothing was written.").with_state("history_busy"),
+        Refused::Damaged => Failure::refused("The window's history does not read as VibePerf's history (or is over 32 MiB), so nothing was written; the window keeps a damaged history aside itself.", "damaged"),
+        other => Failure::refused("The window's history or its folder could not be written as a plain file of VibePerf's own on this PC, so nothing was written.", word(other.word()).unwrap_or("io")),
+    })
+}
+
+/// `--keep`: a finished test into the window's history as the window adds each of its own
+/// (`history::add`: the newest first, once by id, the last 200), its record made again from this
+/// run's own checked numbers (`Report::record`, the gateway's address whole as the engine measured
+/// it), a fresh id (the engine's own `new_id`), the label cleaned as the window cleans it.
+fn keep(r: &Report, label: Option<&str>, svc: &Services) -> Result<String, Failure> {
+    let mut rec = r.record();
+    rec.id = crate::client::new_id();
+    rec.label = label.map(crate::history::clean_label).unwrap_or_default();
+    if r.latency_raw.0.is_some() {
+        rec.latency = r.latency_raw.0.clone();
+    }
+    let id = rec.id.clone();
+    change_history(svc, move |h| {
+        crate::history::add(h, rec);
+        Ok(())
+    })?;
+    Ok(id)
+}
+
+/// `label <id> <text> | --remove`: the window's `label_commit` (`history::set_label`, cleaned by
+/// `history::clean_label`) on the saved test of that id, under the window's lock.
+fn label_cmd(p: &core::Parsed, svc: &Services) -> Result<J, Failure> {
+    let id = p.arg_str(0).map_err(Failure::from)?.unwrap_or_default().to_string();
+    if !id_ok(&id) {
+        return Err(late_usage("label", "label takes a saved test's id, as history lists it: letters and digits, at most 32."));
+    }
+    let text = match (p.arg_str(1).map_err(Failure::from)?, p.flag("--remove")) {
+        (Some(t), false) => t.to_string(),
+        (None, true) => String::new(),
+        (Some(_), true) => return Err(late_usage("label", "label takes a text or --remove, not both.")),
+        (None, false) => return Err(late_usage("label", "label needs the text to give the test, or --remove to take its label away.")),
+    };
+    if text.chars().count() > 1024 {
+        return Err(late_usage("label", "label's text takes at most 1 024 characters (80 are kept)."));
+    }
+    let private = p.flag("--private");
+    let (before, after) = change_history(svc, |h| {
+        let Some(before) = h.runs.iter().find(|r| r.id == id && !r.served).map(|r| r.label.clone()) else {
+            return Err(Failure::new("not_found", "No saved test has that id; nothing was written.").with_state("no_such_test").with_value(OsStr::new(&id)));
+        };
+        crate::history::set_label(h, &id, &text);
+        let after = h.runs.iter().find(|r| r.id == id).map(|r| r.label.clone()).unwrap_or_default();
+        Ok((before, after))
+    })?;
+    let shown = |l: &str| (!l.is_empty()).then(|| cut(l, crate::history::MAX_LABEL));
+    let labelled = obj! { "id" => id.as_str(), "label" => shown(&after), "before" => if private { shown(&before) } else { None } };
+    let summary = if after.is_empty() { "The saved test has no label now." } else { "The saved test is labelled now." };
+    Ok(J::result(summary, vec![("labelled", labelled), ("withheld", core::withheld(private, &["labels"]))]))
+}
+
+// ---------- serve: the window's Start server, with an end ----------
+
+#[derive(Clone, Copy, Debug)]
+struct ServeArgs {
+    port: u16,
+    for_ms: u64,
+    loopback: bool,
+}
+
+fn serve_args(p: &core::Parsed) -> ServeArgs {
+    ServeArgs { port: p.number("--port").map_or(crate::proto::DEFAULT_PORT, |n| n as u16), for_ms: p.duration("--for").map_or(SERVE_DEFAULT_MS, |d| d.as_millis() as u64), loopback: p.flag("--loopback") }
+}
+
+/// Where a serve listens and why Windows Firewall needs to ask nothing, judged before anything
+/// listens (F8 KEEP: no command raises a Windows dialog): 127.0.0.1 with --loopback; else the
+/// window's own address (`controller::SERVER_BIND`) when the window's own check for THIS exe
+/// (`controller::system_fw_check`) says the firewall is off on the active networks, or an allow
+/// rule for VibePerf-cli.exe already covers TCP and UDP on the port and no block rule names it:
+/// the cases the window's `firewall_answer` serves without asking. Anything else is refused
+/// (`firewall`) with the reason in `detail`; block-all is refused too (no machine could reach the
+/// server, and whether Windows would ask is not known without trying).
+fn serve_place(a: &ServeArgs, svc: &Services) -> Result<(IpAddr, &'static str), Failure> {
+    if a.loopback {
+        return Ok((IpAddr::V4(Ipv4Addr::LOCALHOST), "loopback"));
+    }
+    let c = (svc.fw_check)(&svc.exe, a.port);
+    let why = match &c.status {
+        Ok(st) if !st.enabled => return Ok((crate::controller::SERVER_BIND, "off")),
+        Ok(st) if st.block_all => "block_all",
+        Ok(_) if !c.blocks.is_empty() => "block_rules",
+        Ok(_) if c.allowed => return Ok((crate::controller::SERVER_BIND, "allowed")),
+        Ok(_) => "no_rule",
+        Err(_) => "unknown",
+    };
+    Err(Failure::refused("Windows Firewall would have to ask about VibePerf-cli.exe before another machine could reach it, so nothing listens.", "firewall").with_value(OsStr::new(&a.port.to_string())).with_detail(why))
+}
+
+/// A test the server served, as the window's server log keeps it.
+#[derive(Clone, Debug, PartialEq)]
+struct ServedRow {
+    at: String,
+    peer: String,
+    proto: &'static str,
+    direction: &'static str,
+    streams: u32,
+    seconds: u32,
+    kind: &'static str,
+}
+
+impl ServedRow {
+    fn of(r: &RunRecord, svc: &Services) -> ServedRow {
+        ServedRow {
+            at: svc.iso(i64::try_from(r.time).unwrap_or(0).saturating_mul(1000)),
+            peer: r.host.parse::<IpAddr>().map(|ip| ip.to_string()).unwrap_or_default(),
+            proto: if r.settings.is_udp() { "udp" } else { "tcp" },
+            direction: DIRECTION_VALUES.iter().copied().find(|d| *d == r.settings.direction).unwrap_or("normal"),
+            streams: r.settings.streams.clamp(1, crate::MAX_STREAMS),
+            seconds: r.settings.seconds.min(crate::MAX_SECONDS),
+            kind: KIND_VALUES.iter().copied().find(|k| *k == r.outcome.kind).unwrap_or("failed"),
+        }
+    }
+
+    fn json(&self) -> J {
+        obj! { "at" => self.at.as_str(), "peer" => self.peer.as_str(), "proto" => self.proto, "direction" => self.direction, "streams" => self.streams, "seconds" => self.seconds, "kind" => self.kind }
+    }
+
+    fn from_value(v: &V) -> Option<ServedRow> {
+        let peer = v.get("peer")?.as_str()?;
+        if peer.len() > PEER_CAP || peer.parse::<IpAddr>().ok()?.to_string() != peer {
+            return None;
+        }
+        Some(ServedRow {
+            at: time_of(v.get("at")?)?,
+            peer: peer.to_string(),
+            proto: word_of(v, "proto", PROTO_VALUES)?,
+            direction: word_of(v, "direction", DIRECTION_VALUES)?,
+            streams: u32_of(v, "streams").filter(|s| (1..=crate::MAX_STREAMS).contains(s))?,
+            seconds: u32_of(v, "seconds").filter(|s| *s <= crate::MAX_SECONDS)?,
+            kind: word_of(v, "kind", KIND_VALUES)?,
+        })
+    }
+}
+
+/// What a serve says, built live or rebuilt from its run file (every field checked; the summary
+/// made again from the numbers).
+#[derive(Clone, Debug, PartialEq)]
+struct ServeReport {
+    state: Option<RunState>,
+    run: Option<RunMeta>,
+    bind: IpAddr,
+    port: u16,
+    firewall: &'static str,
+    from: String,
+    to: String,
+    planned_to: String,
+    listening: bool,
+    served: Vec<ServedRow>,
+    served_total: u64,
+    serving_now: bool,
+    /// A settled run: its process ended before it finished.
+    unfinished: bool,
+}
+
+/// "45 s", "10 min", "1 h 30 min": a span in a summary.
+fn span_words(ms: i64) -> String {
+    let s = ms.max(0) / 1000;
+    match s {
+        0..=119 => format!("{s} s"),
+        120..=5_999 => format!("{} min", s / 60),
+        _ => format!("{} h {} min", s / 3600, s / 60 % 60),
+    }
+}
+
+impl ServeReport {
+    fn idle(a: &ServeArgs, bind: IpAddr, firewall: &'static str, from: String, planned_to: String, state: Option<RunState>, run: Option<RunMeta>) -> ServeReport {
+        ServeReport { state, run, bind, port: a.port, firewall, to: from.clone(), from, planned_to, listening: false, served: Vec::new(), served_total: 0, serving_now: false, unfinished: false }
+    }
+
+    fn json(&self) -> J {
+        let mut v: Vec<(&str, J)> = Vec::new();
+        if let Some(s) = self.state {
+            v.push(("state", J::from(s.word())));
+        }
+        if let Some(m) = &self.run {
+            let (file, lossy) = core::lossy_os(m.file.as_os_str());
+            let mut run = obj! { "id" => m.id.as_str(), "file" => file, "pid" => m.pid, "pid_started" => m.pid_started, "from" => m.from.as_str(), "to" => m.to.as_str() };
+            if lossy {
+                run.set("lossy", true);
+            }
+            v.push(("run", run));
+        }
+        v.push(("server", obj! { "bind" => self.bind.to_string(), "port" => u32::from(self.port), "firewall" => self.firewall }));
+        v.push(("window", obj! { "from" => self.from.as_str(), "to" => self.to.as_str(), "planned_to" => self.planned_to.as_str() }));
+        v.push(("listening", J::from(self.listening)));
+        v.push(("served", J::Arr(self.served.iter().map(ServedRow::json).collect())));
+        v.push(("served_total", J::from(self.served_total)));
+        v.push(("serving_now", J::from(self.serving_now)));
+        J::result(self.summary(), v)
+    }
+
+    /// Plain sentences of the port, times and counts only (a served peer's address never: a run
+    /// file is anyone's to write). A stopped, failed or unfinished run says so first.
+    fn summary(&self) -> String {
+        let port = self.port;
+        let place = if self.bind.is_loopback() { "127.0.0.1 only" } else { "every address" };
+        let n = self.served_total;
+        let tests = format!("{n} test{} served", if n == 1 { "" } else { "s" });
+        let span = span_words(iso_unix_ms(&self.to).unwrap_or(0) - iso_unix_ms(&self.from).unwrap_or(0));
+        let until = self.planned_to.get(11..16).unwrap_or("");
+        match self.state {
+            Some(RunState::Waiting) => format!("The server on port {port} has not begun yet."),
+            Some(RunState::Running) => format!("Serving on port {port} ({place}) until {until}: {tests} so far."),
+            Some(RunState::Stopped) => format!("The server on port {port} was stopped after {span}: {tests}."),
+            Some(RunState::Failed) if self.unfinished => format!("The server on port {port} ended unfinished after {span} (its process ended): {tests}."),
+            Some(RunState::Failed) => format!("The server on port {port} failed after {span}: {tests}."),
+            _ => format!("Served on port {port} ({place}) for {span}: {tests}."),
+        }
+    }
+
+    /// The engine's server as it stands: the port held, a test going, its log (oldest first, at
+    /// most the log's 100), and the tests seen in all (`seen`: the ids, across looks).
+    fn fill(&mut self, live: &Mutex<crate::server::ServerLive>, seen: &mut std::collections::HashSet<String>, svc: &Services) {
+        let l = live.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        self.listening = l.listening && !l.stopped;
+        self.serving_now = l.current.is_some();
+        for r in &l.log {
+            seen.insert(r.id.clone());
+        }
+        self.served = l.log.iter().rev().take(crate::server::LOG_MAX).rev().map(|r| ServedRow::of(r, svc)).collect();
+        self.served_total = (seen.len() as u64).max(self.served.len() as u64);
+    }
+
+    fn from_value(doc: &V, cfg: &cli_runs::Config) -> Option<ServeReport> {
+        if doc.get("app")?.as_str()? != "vibeperf" || doc.get("command")?.as_str()? != "serve" {
+            return None;
+        }
+        let r = doc.get("result")?;
+        let m = r.get("run")?;
+        let run = RunMeta {
+            id: m.get("id")?.as_str().filter(|s| cli_runs::is_id(s))?.to_string(),
+            file: PathBuf::from(m.get("file")?.as_str()?),
+            pid: opt_u32(m, "pid")?,
+            pid_started: opt(m, "pid_started", V::as_i64)?,
+            from: time_of(m.get("from")?)?,
+            to: time_of(m.get("to")?)?,
+        };
+        let s = r.get("server")?;
+        let bind = match s.get("bind")?.as_str()? {
+            "::" => crate::controller::SERVER_BIND,
+            "127.0.0.1" => IpAddr::V4(Ipv4Addr::LOCALHOST),
+            _ => return None,
+        };
+        let firewall = word_of(s, "firewall", FIREWALL_VALUES)?;
+        if (firewall == "loopback") != bind.is_loopback() {
+            return None;
+        }
+        let w = r.get("window")?;
+        let served = arr(r, "served", crate::server::LOG_MAX)?.iter().map(ServedRow::from_value).collect::<Option<Vec<_>>>()?;
+        Some(ServeReport {
+            state: Some(cfg.state(r.get("state")?.as_str()?)?),
+            run: Some(run),
+            bind,
+            port: u16::try_from(u(s, "port")?).ok().filter(|p| *p > 0)?,
+            firewall,
+            from: time_of(w.get("from")?)?,
+            to: time_of(w.get("to")?)?,
+            planned_to: time_of(w.get("planned_to")?)?,
+            listening: b(r, "listening")?,
+            served_total: u(r, "served_total")?.max(served.len() as u64),
+            served,
+            serving_now: b(r, "serving_now")?,
+            unfinished: doc.get("error").and_then(|e| e.get("state")).and_then(V::as_str) == Some("ended_unfinished"),
+        })
+    }
+}
+
+/// The serve itself: the window's server started on `bind` and the port, the port taken (or the
+/// engine's refusal: `port_taken`, `listen_failed`), then looked at every quarter second until
+/// `--for` is up (a background run looks for a stop request and saves its file meanwhile), then
+/// shut down (a test going gets the server's terminate, as at the window's Stop). The report, the
+/// state it ended in, and the failure when it could not listen (`listened` false then).
+fn serve_run(a: &ServeArgs, bind: IpAddr, firewall: &'static str, svc: &Services, live: Option<&Live>) -> (ServeReport, RunState, Option<Failure>, bool) {
+    let from = (svc.now_ms)();
+    let planned = from.saturating_add(a.for_ms as i64);
+    let meta = |l: &Live| RunMeta { id: l.id.clone(), file: l.shown.clone(), pid: Some(std::process::id()), pid_started: cli_runs::own_start(), from: svc.iso(from), to: svc.iso(planned) };
+    let mut rep = ServeReport::idle(a, bind, firewall, svc.iso(from), svc.iso(planned), live.map(|_| RunState::Running), live.map(meta));
+    let server = (svc.start_server)(crate::server::Opts { bind, port: a.port, record: None });
+    // The engine's listener takes the port on its own thread: waited for on the wall clock.
+    let began = std::time::Instant::now();
+    let first = loop {
+        let l = server.live.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if l.listening || l.stopped || began.elapsed() > Duration::from_millis(LISTEN_WAIT_MS as u64) {
+            break l;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    if !first.listening {
+        server.shutdown();
+        let words = first.error.unwrap_or_default();
+        let f = if words.starts_with("Port ") && words.contains("in use") {
+            Failure::refused("The port is in use by another program, so nothing listens.", "port_taken").with_value(OsStr::new(&a.port.to_string()))
+        } else {
+            Failure::new("io", "The server could not listen.").with_state("listen_failed").with_detail(cut(&words, REASON_CAP))
+        };
+        rep.to = svc.iso((svc.now_ms)());
+        rep.state = live.map(|_| RunState::Failed);
+        return (rep, RunState::Failed, Some(f), false);
+    }
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let (mut asked_stop, mut saved_at, mut died) = (false, None::<i64>, None::<String>);
+    loop {
+        let now = (svc.now_ms)();
+        rep.fill(&server.live, &mut seen, svc);
+        rep.to = svc.iso(now.min(planned));
+        if let Some(l) = live {
+            if cli_runs::pending(&l.cfg, &l.id, "stop") {
+                asked_stop = true;
+                break;
+            }
+            if saved_at.is_none_or(|t| now >= t + SAVE_MS as i64) {
+                save_result(l, rep.json(), None);
+                saved_at = Some(now);
+            }
+        }
+        if now >= planned {
+            break;
+        }
+        if server.finished() {
+            died = Some(server.live.lock().unwrap_or_else(|e| e.into_inner()).error.clone().unwrap_or_default());
+            break;
+        }
+        (svc.pause)(POLL_MS.min((planned - now).max(1) as u64));
+    }
+    let live_now = server.live.clone();
+    server.shutdown();
+    rep.fill(&live_now, &mut seen, svc);
+    rep.to = svc.iso((svc.now_ms)().min(planned));
+    let (state, error) = match died {
+        Some(words) => (RunState::Failed, Some(Failure::new("io", "The server stopped listening before its time was up.").with_state("listen_failed").with_detail(cut(&words, REASON_CAP)))),
+        None if asked_stop => (RunState::Stopped, None),
+        None => (RunState::Done, None),
+    };
+    rep.state = live.map(|_| state);
+    (rep, state, error, true)
+}
+
+/// `serve` in the foreground: the one slot (no test or other serve beside it), the firewall
+/// judged, then the serve for its `--for`.
+fn serve_now(call: &Call, svc: &Services) -> Outcome<J> {
+    let a = serve_args(call.parsed());
+    let ready = foreground_slot(svc).and_then(|slot| serve_place(&a, svc).map(|p| (slot, p)));
+    let (_slot, (bind, firewall)) = match ready {
+        Ok(x) => x,
+        Err(f) => return Outcome::fail(f),
+    };
+    let (rep, _, error, listened) = serve_run(&a, bind, firewall, svc, None);
+    if !listened {
+        return Outcome { result: None, error };
+    }
+    Outcome { result: Some(rep.json()), error }
+}
+
+/// `start serve [serve's arguments]`: the serve detached. `start` judges the firewall itself (a
+/// refusal is answered at once); the copy judges it again before it listens.
+fn start_serve(call: &Call, svc: &Services) -> Result<J, Failure> {
+    let parsed = call.parsed();
+    let a = serve_args(parsed);
+    let (bind, firewall) = serve_place(&a, svc)?;
+    let cfg = svc.runs_config();
+    let host = RunHost { svc };
+    let now = (svc.now_ms)();
+    let (from, to) = (svc.iso(now), svc.iso(now.saturating_add(a.for_ms as i64)));
+    let out = call.file("--out");
+    let shown_out = out.map(|o| o.path.shown());
+    let first = |id: &str, file: &Path| {
+        let meta = RunMeta { id: id.to_string(), file: shown_out.clone().unwrap_or_else(|| file.to_path_buf()), pid: None, pid_started: None, from: from.clone(), to: to.clone() };
+        document_of("serve", &ServeReport::idle(&a, bind, firewall, from.clone(), to.clone(), Some(RunState::Waiting), Some(meta)).json(), None).into_bytes()
+    };
+    let copy = core::command_line(parsed, &call.world.cwd);
+    let args = |_: &str, _: &Path| copy.clone();
+    let place = out.map(|o| (o.path.as_path(), call.overwrite));
+    let s = cli_runs::start(&cfg, &host, cli_runs::Detach { place, stamp: stamp(svc), first: &first, args: &args })?;
+    let file = shown_out.unwrap_or_else(|| s.file.clone());
+    let (file_text, lossy) = core::lossy_os(file.as_os_str());
+    let mut run = obj! { "id" => s.id.as_str(), "file" => file_text, "pid" => s.pid, "pid_started" => s.pid_started, "from" => from.as_str(), "to" => to.as_str() };
+    if lossy {
+        run.set("lossy", true);
+    }
+    let summary = format!("A background server on port {} ({}) serves until {}.", a.port, if bind.is_loopback() { "127.0.0.1 only" } else { "every address" }, to.get(11..16).unwrap_or(""));
+    Ok(J::result(summary, vec![("run", run)]))
+}
+
+/// The background serve: `_detached <id> <file> serve <serve's line>`. The firewall judged again,
+/// then it takes over only the file `start` prepared (its lock and the one slot), then serves.
+fn detached_serve(call: &Call, svc: &Services) -> Outcome<J> {
+    let parsed = call.parsed();
+    let (id, file) = (parsed.via_args[0].to_string_lossy().into_owned(), PathBuf::from(&parsed.via_args[1]));
+    let cfg = svc.runs_config();
+    let host = RunHost { svc };
+    let shown = shown_place(&file, svc);
+    let a = serve_args(parsed);
+    let (bind, firewall) = match serve_place(&a, svc) {
+        Ok(x) => x,
+        Err(f) => {
+            let mut r = cli_runs::Refusal::new(f.code, "The background run did not begin.");
+            if let Some(s) = f.state {
+                r = r.state(s);
+            }
+            cli_runs::refuse_start(&cfg, &id, &r);
+            return Outcome::fail(f);
+        }
+    };
+    let child = cli_runs::Child { id: id.clone(), file: file.clone(), command: "serve".into(), rest: Vec::new() };
+    let taken = match cli_runs::take_over(&cfg, &host, &child, false) {
+        Ok(t) => t,
+        Err(f) => return Outcome::fail(f),
+    };
+    let live = Live { id: id.clone(), file, shown, cfg: cfg.clone(), command: "serve" };
+    let now = (svc.now_ms)();
+    let meta = RunMeta { id: id.clone(), file: live.shown.clone(), pid: Some(std::process::id()), pid_started: cli_runs::own_start(), from: svc.iso(now), to: svc.iso(now.saturating_add(a.for_ms as i64)) };
+    *LIVE_RUN.lock().unwrap_or_else(|e| e.into_inner()) = Some((ServeReport::idle(&a, bind, firewall, svc.iso(now), meta.to.clone(), Some(RunState::Running), Some(meta)).json(), "serve"));
+    #[cfg(feature = "dev-hooks")]
+    if dev("detached") {
+        panic!("a panic on purpose (VIBEPERF_DEV_PANIC)");
+    }
+    let (rep, state, error, _) = serve_run(&a, bind, firewall, svc, Some(&live));
+    save_result(&live, rep.json(), error.as_ref());
+    cli_runs::finish(&cfg, &id, state);
+    let outcome = Outcome { result: Some(rep.json()), error };
+    drop(taken);
+    outcome
+}
+
+/// A run file's result, whichever command it holds.
+#[derive(Clone, Debug, PartialEq)]
+enum AnyReport {
+    Run(Box<Report>),
+    Serve(Box<ServeReport>),
+}
+
+impl AnyReport {
+    fn from_value(doc: &V, cfg: &cli_runs::Config) -> Option<AnyReport> {
+        match doc.get("command")?.as_str()? {
+            "run" => Report::from_value(doc, cfg).map(|r| AnyReport::Run(Box::new(r))),
+            "serve" => ServeReport::from_value(doc, cfg).map(|r| AnyReport::Serve(Box::new(r))),
+            _ => None,
+        }
+    }
+
+    fn command(&self) -> &'static str {
+        match self {
+            AnyReport::Run(_) => "run",
+            AnyReport::Serve(_) => "serve",
+        }
+    }
+
+    fn run_mut(&mut self) -> Option<&mut RunMeta> {
+        match self {
+            AnyReport::Run(r) => r.run.as_mut(),
+            AnyReport::Serve(r) => r.run.as_mut(),
+        }
+    }
+
+    fn id(&self) -> Option<&str> {
+        match self {
+            AnyReport::Run(r) => r.run.as_ref().map(|m| m.id.as_str()),
+            AnyReport::Serve(r) => r.run.as_ref().map(|m| m.id.as_str()),
+        }
+    }
+
+    fn set_state(&mut self, s: RunState) {
+        match self {
+            AnyReport::Run(r) => r.state = Some(s),
+            AnyReport::Serve(r) => {
+                r.state = Some(s);
+                r.unfinished = s == RunState::Failed;
+            }
+        }
+    }
+
+    fn json(&self) -> J {
+        match self {
+            AnyReport::Run(r) => r.json(),
+            AnyReport::Serve(r) => r.json(),
+        }
+    }
 }
 
 // ---------- start, the background run, status, stop, runs ----------
@@ -2351,16 +2973,17 @@ fn detached(call: &Call, svc: &Services) -> Outcome<J> {
         Ok(t) => t,
         Err(f) => return Outcome::fail(f),
     };
-    let live = Live { id: id.clone(), file, shown, cfg: cfg.clone() };
+    let live = Live { id: id.clone(), file, shown, cfg: cfg.clone(), command: "run" };
     // Before its first save, the result a panic would mark: a whole one, with nothing measured yet.
     let now = (svc.now_ms)();
     let planned = now.saturating_add(i64::from(a.seconds) * 1000);
     let meta = RunMeta { id: id.clone(), file: live.shown.clone(), pid: Some(std::process::id()), pid_started: cli_runs::own_start(), from: svc.iso(now), to: svc.iso(planned) };
-    *LIVE_RUN.lock().unwrap_or_else(|e| e.into_inner()) = Some(Report::idle(&a, &c, svc.iso(now), svc.iso(planned), Some(RunState::Waiting), Some(meta)).json());
-    let (report, state) = test_run(&a, &c, svc, Some(&live));
-    save_result(&live, report.json(), None);
+    *LIVE_RUN.lock().unwrap_or_else(|e| e.into_inner()) = Some((Report::idle(&a, &c, svc.iso(now), svc.iso(planned), Some(RunState::Waiting), Some(meta)).json(), "run"));
+    let (mut report, state) = test_run(&a, &c, svc, Some(&live));
+    let error = keep_asked(parsed, &mut report, svc);
+    save_result(&live, report.json(), error.as_ref());
     cli_runs::finish(&cfg, &id, state);
-    let outcome = Outcome::ok(report.json());
+    let outcome = Outcome { result: Some(report.json()), error };
     drop(taken);
     outcome
 }
@@ -2672,6 +3295,11 @@ impl Report {
             hints,
             private,
             host_in_summary: true,
+            kept: match r.get("kept") {
+                None | Some(V::Null) => None,
+                Some(k) => Some(k.get("id")?.as_str().filter(|s| id_ok(s))?.to_string()),
+            },
+            latency_raw: Raw(None),
         })
     }
 }
@@ -2705,10 +3333,10 @@ fn not_run_file(p: &Path) -> Failure {
 /// own typed fields with state failed and error io `ended_unfinished`. None when it could not be.
 fn settle_dead(cfg: &cli_runs::Config, host: &RunHost, id: &str) -> Option<cli_runs::Settle> {
     let rewrite = |rf: &cli_runs::RunFile| -> cli_runs::Settled {
-        let mut r = Report::from_value(&rf.doc, cfg).filter(|r| r.run.as_ref().is_some_and(|m| m.id == id))?;
-        r.state = Some(RunState::Failed);
-        let f = Failure::new("io", "The test's process ended before it finished.").with_state("ended_unfinished");
-        Some((RunState::Failed, run_document(&r.json(), Some(&f)).into_bytes()))
+        let mut r = AnyReport::from_value(&rf.doc, cfg).filter(|r| r.id() == Some(id))?;
+        r.set_state(RunState::Failed);
+        let f = Failure::new("io", "The run's process ended before it finished.").with_state("ended_unfinished");
+        Some((RunState::Failed, document_of(r.command(), &r.json(), Some(&f)).into_bytes()))
     };
     cli_runs::settle(cfg, host, id, &rewrite).ok()
 }
@@ -2728,13 +3356,15 @@ fn status(arg: &OsStr, svc: &Services) -> Result<J, Failure> {
         st = cli_runs::status(&cfg, &host, arg)?;
     }
     let file = if st.source == cli_runs::Source::File { st.file.clone() } else { shown_place(&st.file, svc) };
-    let mut report = Report::from_value(&st.run.doc, &cfg).ok_or_else(|| not_run_file(&file))?;
-    if let Some(m) = report.run.as_mut() {
+    let mut report = AnyReport::from_value(&st.run.doc, &cfg).ok_or_else(|| not_run_file(&file))?;
+    if let Some(m) = report.run_mut() {
         m.file = file.clone();
     }
     // A file named by its path, or one outside the runs folder (start --out), is anyone's to write:
     // its host is not quoted in the summary (the address is).
-    report.host_in_summary = st.source != cli_runs::Source::File && guard::inside_by_text(&file, &[svc.runs()]);
+    if let AnyReport::Run(r) = &mut report {
+        r.host_in_summary = st.source != cli_runs::Source::File && guard::inside_by_text(&file, &[svc.runs()]);
+    }
     let error = rebuilt_error(&st.run.doc).ok_or_else(|| not_run_file(&file))?;
     let mut result = report.json();
     if let Some(e) = error {
@@ -2795,12 +3425,19 @@ fn runs(limit: usize, svc: &Services) -> Result<J, Failure> {
         let rewritten = run.stale(held) && run.pid.is_some() && matches!(settle_dead(&cfg, &host, id), Some(cli_runs::Settle::Rewritten(_)));
         let run = if rewritten { cli_runs::read_run(&cfg, &host, file).ok()? } else { run };
         let stale = run.stale(cli_runs::held(&cfg, id));
-        let mut r = Report::from_value(&run.doc, &cfg).filter(|r| r.run.as_ref().is_some_and(|m| m.id == id))?;
+        let r = AnyReport::from_value(&run.doc, &cfg).filter(|r| r.id() == Some(id))?;
         going += usize::from(run.going && !stale);
         let shown = shown_place(file, svc);
-        r.host_in_summary = guard::inside_by_text(&shown, &[svc.runs()]);
-        let summary = r.summary();
-        Some(obj! { "id" => id, "file" => core::lossy_os(shown.as_os_str()).0, "state" => r.state.map(RunState::word), "stale" => stale, "from" => r.from.as_str(), "to" => r.to.as_str(), "host" => r.host.as_str(), "address" => r.address.map(|a| a.to_string()), "summary" => summary })
+        Some(match r {
+            AnyReport::Run(mut r) => {
+                r.host_in_summary = guard::inside_by_text(&shown, &[svc.runs()]);
+                let summary = r.summary();
+                obj! { "id" => id, "file" => core::lossy_os(shown.as_os_str()).0, "command" => "run", "state" => r.state.map(RunState::word), "stale" => stale, "from" => r.from.as_str(), "to" => r.to.as_str(), "host" => r.host.as_str(), "address" => r.address.map(|a| a.to_string()), "summary" => summary }
+            }
+            AnyReport::Serve(r) => {
+                obj! { "id" => id, "file" => core::lossy_os(shown.as_os_str()).0, "command" => "serve", "state" => r.state.map(RunState::word), "stale" => stale, "from" => r.from.as_str(), "to" => r.to.as_str(), "host" => J::Null, "address" => J::Null, "summary" => r.summary() }
+            }
+        })
     })?;
     let skipped = match listing.skipped {
         0 => String::new(),
@@ -2864,9 +3501,9 @@ fn info(private: bool, svc: &Services) -> Result<J, Failure> {
         n => format!("{n} networks of its own ({})", own_networks.join(", ")),
     };
     let cost = match metered {
-        Some(true) => "the connection is metered (tests last at most 60 s)",
+        Some(true) => "the connection is metered",
         Some(false) => "the connection is not metered",
-        None => "Windows could not say whether the connection is metered (tests last at most 60 s)",
+        None => "Windows could not say whether the connection is metered",
     };
     let summary = format!("{} adapter{} up, {networks}; {cost}.", rows.len(), if rows.len() == 1 { "" } else { "s" });
     Ok(J::result(

@@ -166,7 +166,20 @@ impl<T: Serialize + DeserializeOwned + Default + Clone + PartialEq + Send + 'sta
     /// What reading the file found, told apart (history needs to know: a file it cannot read
     /// right now is "start blind", never "start empty").
     pub fn try_load(&self) -> Loaded<T> {
-        let v = match std::fs::read(&self.path) {
+        // A sharing violation (32) is tried again for about 100 ms: the command line's write
+        // (`run --keep`, `label`, under the lock) keeps the file it renamed into place open a
+        // moment, and that must not make the history "start blind".
+        let mut tries = 0;
+        let read = loop {
+            match std::fs::read(&self.path) {
+                Err(e) if e.raw_os_error() == Some(32) && tries < 10 => {
+                    tries += 1;
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                r => break r,
+            }
+        };
+        let v = match read {
             Ok(b) => match serde_json::from_slice::<T>(&b) {
                 Ok(v) => Loaded::Read(v),
                 Err(_) => {

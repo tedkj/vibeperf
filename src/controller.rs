@@ -1015,6 +1015,7 @@ impl App {
                     st.history_note = format!("history.json cannot be read right now ({}): new tests are kept here and saved once it can be read.", netinfo::clean(&why));
                 }
                 Event::KeptAside => self.toast("history.json was damaged: it is kept as history.json.broken, and this window's history is saved in its place.", ToastKind::Error),
+                Event::NotOurs => self.toast(crate::prefs::NOT_OURS, ToastKind::Error),
             }
         }
         self.refresh_all();

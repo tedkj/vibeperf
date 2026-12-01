@@ -77,6 +77,10 @@ pub enum Event {
     Blind(String),
     /// A file that went bad while the window was open was kept aside and replaced.
     KeptAside,
+    /// A read-only file planted at history.json's lock name keeps the changes from being written
+    /// (they wait in memory): told once, again only after a write went through (window round 1,
+    /// the family check; `Store::take_not_ours`).
+    NotOurs,
 }
 
 pub type HistoryChange = Change<History>;
@@ -119,6 +123,9 @@ fn run(store: Store<History>, rx: Receiver<HistoryChange>, events: Arc<Mutex<Vec
             }
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => break,
+        }
+        if store.take_not_ours() {
+            tell(&events, Event::NotOurs);
         }
         if blind {
             match store.try_load() {

@@ -146,7 +146,7 @@ they are, so a reinstall finds them.
 | `ui/` | The Slint interface (the VibeWare design system in `ui/vibeware/`). |
 | `assets/` | The icon and the manifest. |
 | `installer/` | The NSIS installer and its build script. |
-| `vendor/` | Slint's `i-slint-core` 1.18.1 with one small repaint fix; `vendor/README.md` says what changed and why. |
+| `vendor/` | No crates: Slint 1.19.1 has the repaint fix the app once patched in; `vendor/README.md` says what it was. |
 
 ## Building from source
 

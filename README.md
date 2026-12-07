@@ -86,7 +86,7 @@ A real run against this PC, where nothing listened, trimmed where it says `...`:
 > VibePerf-cli.exe run 127.0.0.1 --for 2s --no-latency
 {
   "app": "vibeperf",
-  "version": "0.2.0-preview",
+  "version": "0.2.1-preview",
   "contract": 2,
   "elevated": false,
   "command": "run",
@@ -132,7 +132,7 @@ Kenneth Johansen" (the certificate's name; right-click, Properties › Digital S
 the installer's SHA-256 with the one on the release page:
 
 ```powershell
-Get-FileHash .\VibePerf_0.2.0-preview_x64-setup.exe
+Get-FileHash .\VibePerf_0.2.1-preview_x64-setup.exe
 ```
 
 Uninstalling (Settings › Apps) removes the app and leaves your settings and test history where

@@ -61,6 +61,8 @@ export component HostField {
             horizontal-stretch: 1;
             clip: true;
             input := TextInput {
+                // The enclosing component speaks for it to a screen reader, as Slint's LineEdit does.
+                accessible-role: none;
                 // As VibeWare's Field (which cannot host the recent list and the keys): sized and
                 // moved inside the clip, keeping the cursor in view, so a long name stays inside
                 // the border and End shows its end.

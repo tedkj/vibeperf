@@ -77,10 +77,16 @@ fn leftovers_in(rules: &[firewall::Rule]) -> usize {
 }
 
 /// The server's note on a network Windows does not call Private (VibeServe's words): the rule
-/// would not apply there, and how to make the network Private.
+/// would not apply there, and how to make the network Private. The firewall is checked only
+/// when the server starts, so after the change it has to be started again. A Domain network
+/// cannot be made Private by the user, so with no Public network active the note says so.
 fn not_private_note(st: &firewall::Status) -> String {
+    use windows_sys::Win32::NetworkManagement::WindowsFirewall::{NET_FW_PROFILE2_DOMAIN, NET_FW_PROFILE2_PUBLIC};
+    if st.active & NET_FW_PROFILE2_DOMAIN != 0 && st.active & NET_FW_PROFILE2_PUBLIC == 0 {
+        return "This is a Domain network. VibePerf's firewall rule works on Private networks only, and a Domain network cannot be used for this. Other PCs cannot reach this server here.".into();
+    }
     let net = if st.profiles.is_empty() { "This network is not Private".to_string() } else { format!("This network is not Private ({})", st.profiles) };
-    format!("{net}. VibePerf's firewall rule works on Private networks only, so other PCs cannot reach this server here. To let them, set this network to Private in Windows Settings.")
+    format!("{net}. VibePerf's firewall rule works on Private networks only, so other PCs cannot reach this server here. To let them, set this network to Private in Windows Settings, then start the server again.")
 }
 
 /// The question's words about this exe's block rules: what they do, that where they came from

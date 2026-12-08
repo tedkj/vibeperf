@@ -20,7 +20,8 @@ Slint interface, with no browser engine inside.
   only and on Private networks only. The helper removes them again when you stop the server or
   close VibePerf, and after a crash too. On a network Windows calls Public (a cafe's Wi-Fi, and
   often a new network at home) the rule would not apply, so VibePerf asks nothing and tells you to
-  set the network to Private in Windows Settings if other PCs should reach the server. If you say
+  set the network to Private in Windows Settings and start the server again if other PCs should
+  reach the server. A Domain network (a company's) cannot be used for this. If you say
   no, VibePerf still works as a client. VibePerf itself never runs elevated.
 - **A test it serves** lasts at most an hour, and ends when the other PC stops taking data for 120
   seconds. A client may ask for socket buffers of up to 64 MiB each and 256 MiB for the whole test.

@@ -22,10 +22,13 @@ Slint interface, with no browser engine inside.
   often a new network at home) the rule would not apply, so VibePerf asks nothing and tells you to
   set the network to Private in Windows Settings and start the server again if other PCs should
   reach the server. A Domain network (a company's) cannot be used for this. If you say
-  no, VibePerf still works as a client. VibePerf itself never runs elevated.
+  no, VibePerf still works as a client. VibePerf itself never runs elevated. The helper is this
+  same program, VibePerf.exe, started again with administrator rights. The Windows prompt shows
+  its publisher. Check it before you agree.
 - **A test it serves** lasts at most an hour, and ends when the other PC stops taking data for 120
   seconds. A client may ask for socket buffers of up to 64 MiB each and 256 MiB for the whole test.
-  Anything more is refused with iperf3's own error.
+  An iperf3 client that asks for more, such as a test longer than an hour or a buffer over 64 MiB a
+  socket, is refused with iperf3's own error, which may not name the limit.
 - **Keeps** its settings in `%APPDATA%\com.tedkj.vibeperf` and the last 200 tests in
   `%LOCALAPPDATA%\com.tedkj.vibeperf`.
 
@@ -34,6 +37,11 @@ Slint interface, with no browser engine inside.
 Only the PCs you test with, your router and your DNS servers (for the latency under load and the
 names), and getvibeware.com when you press About's "Check this install". No accounts, no ads, no
 telemetry.
+
+"Check this install" fetches the signed release list from there. The signature part of the check
+stays offline, so it does not ask whether the signing certificate was revoked. It compares each
+file with the signed release list instead. An old copy of that list can hide that a newer version
+exists. It cannot make a changed file pass.
 
 ## From a script or an AI agent
 
@@ -87,6 +95,10 @@ history only when asked: `run --keep` (with `--label`) files the finished test a
 its own, and `label` names a saved test, both under the lock the window's history takes for its
 own writes, so neither drops the other's change; a damaged history is never written.
 
+A background run (`start`) leaves the terminal's job when the job allows it, so it keeps running
+after the terminal closes. `stop <id>` ends it. With `--out <file> --overwrite`, the old file is
+gone once the run starts.
+
 A real run against this PC, where nothing listened, trimmed where it says `...`:
 
 ```text
@@ -135,7 +147,7 @@ is unchanged.
 
 Get the installer from [Releases](https://github.com/tedkj/vibeperf/releases), or from
 [getvibeware.com](https://getvibeware.com). It installs for your user only, without admin rights.
-The installer, `VibePerf.exe` and its uninstaller are code signed by "Open Source Developer Ted
+The installer, `VibePerf.exe`, `VibePerf-cli.exe` and the uninstaller are code signed by "Open Source Developer Ted
 Kenneth Johansen" (the certificate's name; right-click, Properties › Digital Signatures). Compare
 the installer's SHA-256 with the one on the release page:
 
@@ -143,8 +155,13 @@ the installer's SHA-256 with the one on the release page:
 Get-FileHash .\VibePerf_0.2.2-preview_x64-setup.exe
 ```
 
-Uninstalling (Settings › Apps) removes the app and leaves your settings and test history where
-they are, so a reinstall finds them.
+Builds are not reproducible yet. The hash and the signature show that your download is the
+published file. They do not show that it was built from this source.
+
+Uninstalling (Settings › Apps) removes the two exes, the licence files, the Start menu shortcut and
+the uninstall entry. Your settings (`%APPDATA%\com.tedkj.vibeperf`) and test history
+(`%LOCALAPPDATA%\com.tedkj.vibeperf`, also where the command line keeps its background runs) stay
+where they are, so a reinstall finds them.
 
 ## What is in this repository
 
@@ -158,7 +175,8 @@ they are, so a reinstall finds them.
 
 ## Building from source
 
-You need a current stable Rust toolchain on Windows (the MSVC target).
+You need Rust on Windows (the MSVC target). `rust-toolchain.toml` pins version 1.99.1, and
+rustup picks it up by itself.
 
 ```sh
 cargo build --release --locked
@@ -166,6 +184,13 @@ cargo build --release --locked
 
 The app is then at `target\release\vibeperf.exe`, its command line at
 `target\release\vibeperf-cli.exe`.
+
+The test suites are kept out of this repository. Comments in the code that name a file under
+`tests/` refer to them. Short codes in comments, such as RAB-3, and mentions of SPEC or DECISIONS
+point to the author's own notes, which are not published. `cli_guard.rs`, `cli_core.rs` and
+`cli_runs.rs` are the same files in every VibeWare app that has them, byte for byte. Not every
+app uses every part of them. `cargo audit` reports 0 vulnerabilities and a handful of
+"unmaintained" notices for crates the UI toolkit (Slint) pulls in.
 
 ### Building the installer
 

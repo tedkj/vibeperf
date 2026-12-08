@@ -17,8 +17,14 @@ Slint interface, with no browser engine inside.
 - **As a server** it listens on that port (TCP and UDP) until you stop it. A per-user app can't
   open Windows Firewall, so the first **Start server** asks once for admin rights (one Windows
   prompt) and a short helper adds two inbound rules for VibePerf alone, for your local subnet
-  only. The helper removes them again when you stop the server or close VibePerf, and after a
-  crash too. If you say no, VibePerf still works as a client. VibePerf itself never runs elevated.
+  only and on Private networks only. The helper removes them again when you stop the server or
+  close VibePerf, and after a crash too. On a network Windows calls Public (a cafe's Wi-Fi, and
+  often a new network at home) the rule would not apply, so VibePerf asks nothing and tells you to
+  set the network to Private in Windows Settings if other PCs should reach the server. If you say
+  no, VibePerf still works as a client. VibePerf itself never runs elevated.
+- **A test it serves** lasts at most an hour, and ends when the other PC stops taking data for 120
+  seconds. A client may ask for socket buffers of up to 64 MiB each and 256 MiB for the whole test.
+  Anything more is refused with iperf3's own error.
 - **Keeps** its settings in `%APPDATA%\com.tedkj.vibeperf` and the last 200 tests in
   `%LOCALAPPDATA%\com.tedkj.vibeperf`.
 
@@ -119,9 +125,10 @@ A real run against this PC, where nothing listened, trimmed where it says `...`:
 }
 ```
 
-It never opens a window or a dialog, never asks for administrator rights, never listens, never
-touches the firewall, never checks for updates, and never changes the window's settings, recent
-hosts or history. `VibePerf.exe` itself is unchanged.
+It never opens a window or a dialog, never asks for administrator rights, listens only for
+`serve`, never changes the firewall, never checks for updates, and changes the window's history
+only when asked (`run --keep`, `label`), never its settings or recent hosts. `VibePerf.exe` itself
+is unchanged.
 
 ## Download
 

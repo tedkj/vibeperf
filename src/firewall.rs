@@ -184,6 +184,8 @@ pub struct Status {
     pub enabled: bool,
     /// "Block all incoming connections" on an active profile where the firewall is on.
     pub block_all: bool,
+    /// The active profiles' bits (NET_FW_PROFILE2_*).
+    pub active: i32,
     /// The active profiles, in words ("Private", "Public, Domain").
     pub profiles: String,
 }
@@ -198,7 +200,7 @@ pub fn status() -> Result<Status, String> {
         f(p.0, &mut types)
     };
     check(hr, "Reading the network profile")?;
-    let mut s = Status::default();
+    let mut s = Status { active: types, ..Status::default() };
     for bit in [NET_FW_PROFILE2_DOMAIN, NET_FW_PROFILE2_PRIVATE, NET_FW_PROFILE2_PUBLIC] {
         if types & bit == 0 {
             continue;
@@ -566,8 +568,13 @@ pub fn active_profiles() -> Option<i32> {
 
 // ---------- changing (admin) ----------
 
+/// The Private network profile: the only one VibePerf's rules apply on, as VibeServe's. On a
+/// network Windows calls Public (a cafe's Wi-Fi, and every new network until the user says
+/// otherwise) the rule does not apply, and the window says how to set the network to Private.
+pub const PRIVATE: i32 = NET_FW_PROFILE2_PRIVATE;
+
 /// A rule to add: inbound, allow, this exe only, one protocol and port, the local subnet only,
-/// every profile, in VibePerf's group, with its owner.
+/// Private networks only, in VibePerf's group, with its owner.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NewRule {
     pub name: String,
@@ -639,7 +646,8 @@ fn rule_object(r: &NewRule) -> Result<Obj, String> {
     put_bstr(&o, slot::PUT_REMOTE_ADDRESSES, "LocalSubnet")?;
     put_i32(&o, slot::PUT_DIRECTION, NET_FW_RULE_DIR_IN)?;
     put_i32(&o, slot::PUT_ACTION, NET_FW_ACTION_ALLOW)?;
-    put_i32(&o, slot::PUT_PROFILES, NET_FW_PROFILE2_ALL)?;
+    // Private networks only, never Public, as VibeServe's rules.
+    put_i32(&o, slot::PUT_PROFILES, PRIVATE)?;
     put_bstr(&o, slot::PUT_GROUPING, GROUP)?;
     put_bool(&o, slot::PUT_ENABLED, true)?;
     Ok(o)

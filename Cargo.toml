@@ -18,8 +18,9 @@ name = "vibeperf"
 path = "src/main.rs"
 
 # VibePerf-cli.exe, the command line for scripts and AI agents: a console program beside the
-# window's exe, that runs throughput tests as a client and reads the window's history (src/cli.rs).
-# It never serves. tests/pe.rs checks it is the one other bin.
+# window's exe, that runs throughput tests as a client, serves them (`serve`, only where Windows
+# Firewall asks nothing) and reads the window's history (src/cli.rs). tests/pe.rs checks it is the
+# one other bin.
 [[bin]]
 name = "vibeperf-cli"
 path = "src/bin/vibeperf-cli.rs"

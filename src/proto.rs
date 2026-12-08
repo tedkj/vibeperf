@@ -21,14 +21,19 @@ pub const MAX_PARAMS_JSON: usize = 8 * 1024;
 /// is under 64 KiB, server output text included it rarely passes 100 KiB).
 pub const MAX_RESULTS_JSON: usize = 1 << 20;
 pub const MAX_STREAMS: u32 = 128;
-pub const MAX_TIME: u32 = 86_400;
+/// The longest test this server takes: one hour (iperf3 takes a day). A longer one is refused
+/// with iperf3's own code for a duration out of range; a test with no time (a byte or block
+/// count) is ended at this mark too.
+pub const MAX_TIME: u32 = 3_600;
 pub const MAX_BLOCKSIZE: u32 = 1 << 20;
 pub const MIN_UDP_BLOCKSIZE: u32 = 16;
 pub const MAX_UDP_BLOCKSIZE: u32 = 65_535 - 8 - 20;
-pub const MAX_TCP_BUFFER: u64 = 512 << 20;
-/// Both socket buffers of every TCP stream of a served test, at most (IN-VibePerf-2; iperf3
-/// has no such cap): one stream at the largest window still fits. More is refused.
-pub const MAX_TEST_BUFFERS: u64 = 2 * MAX_TCP_BUFFER;
+/// The largest socket buffer a client may ask this server for: 64 MiB (iperf3 allows 512 MiB).
+/// That is more than a 10 Gbit/s link needs at 50 ms. More is refused.
+pub const MAX_TCP_BUFFER: u64 = 64 << 20;
+/// Both socket buffers of every TCP stream of a served test, at most 256 MiB (iperf3 has no
+/// such cap): two streams at the largest window still fit. More is refused.
+pub const MAX_TEST_BUFFERS: u64 = 4 * MAX_TCP_BUFFER;
 /// iperf3's TCP read and write size (DEFAULT_TCP_BLKSIZE).
 pub const TCP_LEN: u32 = 128 * 1024;
 /// iperf3's UDP size when the control connection's MSS is unknown (DEFAULT_UDP_BLKSIZE).
@@ -534,7 +539,7 @@ pub fn parse_params(v: &Value) -> Result<Params, Refusal> {
     }
     if let Some(t) = int(m, "time") {
         if !(0..=MAX_TIME as i64).contains(&t) {
-            return Err(refuse(code::IEDURATION, "the duration is out of range"));
+            return Err(refuse(code::IEDURATION, "the duration is out of range (this server takes at most 1 hour)"));
         }
         p.time = t as u32;
     }
@@ -563,11 +568,11 @@ pub fn parse_params(v: &Value) -> Result<Params, Refusal> {
     };
     if let Some(w) = int(m, "window").filter(|w| *w != 0) {
         if w < 0 || w as u64 > MAX_TCP_BUFFER {
-            return Err(refuse(code::IEBUFSIZE, "the socket buffer size is out of range"));
+            return Err(refuse(code::IEBUFSIZE, "the socket buffer size is out of range (this server takes at most 64 MiB)"));
         }
         p.window = w as u32;
         if p.proto == Proto::Tcp && 2 * p.window as u64 * p.stream_count() as u64 > MAX_TEST_BUFFERS {
-            return Err(refuse(code::IEBUFSIZE, "the socket buffers asked for come to more than 1 GiB for the test"));
+            return Err(refuse(code::IEBUFSIZE, "the socket buffers asked for come to more than 256 MiB for the test"));
         }
     }
     if let Some(l) = int(m, "len").filter(|l| *l != 0) {

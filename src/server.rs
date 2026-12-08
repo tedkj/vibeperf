@@ -31,7 +31,8 @@ pub const REFUSAL_READ: Duration = Duration::from_secs(2);
 /// iperf3's grace beyond the test's time before the server gives up on a client that never
 /// ends it (4 s for each of 10 state changes).
 pub const GRACE_SECS: f64 = 40.0;
-/// A receiving test with no data for this long ends (iperf3: 120 s, IENOMSG).
+/// A receiving test with no data for this long ends (iperf3: 120 s, IENOMSG), and so does a
+/// TCP test this server sends whose client takes no data for this long.
 pub const NO_DATA_SECS: f64 = 120.0;
 /// At most this many served tests are kept in the log.
 pub const LOG_MAX: usize = 100;
@@ -453,9 +454,9 @@ impl Serve {
         self.publish_current(Phase::Running);
         // Running, until the client says TEST_END.
         let limit = if p.time > 0 { p.time as f64 + GRACE_SECS } else { proto::MAX_TIME as f64 };
-        let receives = roles.contains(&Role::Recv);
-        let mut last_bytes = 0u64;
-        let mut last_data = Instant::now();
+        let (watch_recv, watch_send) = watched(&p);
+        let mut recv_idle = Idle::new(Instant::now());
+        let mut send_idle = Idle::new(Instant::now());
         loop {
             if self.stop.load(Ordering::SeqCst) {
                 let _ = ctrl.send_state(State::ServerTerminate);
@@ -477,15 +478,16 @@ impl Serve {
                 let _ = ctrl.send_state(State::ServerTerminate);
                 return Err(End::Failed("the client never ended the test".into()));
             }
-            if receives {
-                let b: u64 = self.meter.slots.iter().filter(|s| s.role == Role::Recv).map(|s| s.bytes()).sum();
-                if b != last_bytes {
-                    (last_bytes, last_data) = (b, Instant::now());
-                } else if last_data.elapsed().as_secs_f64() > NO_DATA_SECS {
-                    self.meter.finish();
-                    let _ = ctrl.send_state(State::ServerTerminate);
-                    return Err(End::Failed("no data for 120 s".into()));
-                }
+            let now = Instant::now();
+            if watch_recv && recv_idle.stalled(self.meter.slots.iter().filter(|s| s.role == Role::Recv).map(|s| s.bytes()).sum(), now) {
+                self.meter.finish();
+                let _ = ctrl.send_state(State::ServerTerminate);
+                return Err(End::Failed("no data for 120 s".into()));
+            }
+            if watch_send && send_idle.stalled(self.meter.slots.iter().filter(|s| s.role == Role::Send).map(|s| s.bytes()).sum(), now) {
+                self.meter.finish();
+                let _ = ctrl.send_state(State::ServerTerminate);
+                return Err(End::Failed("the client took no data for 120 s".into()));
             }
             match ctrl.wait(self.meter.until_tick().min(sock::SLICE), None) {
                 Ok(false) => continue,
@@ -772,6 +774,36 @@ impl Serve {
             peer_version: self.peer_version.clone(),
             served: true,
         }
+    }
+}
+
+/// Which directions of a test are watched for a stall: what the server receives, and what it
+/// sends over TCP. A TCP write waits while the client reads nothing, so a client that never
+/// reads would hold the test until its time ran out. A UDP send never waits for the client.
+fn watched(p: &Params) -> (bool, bool) {
+    let recv = p.direction != Direction::Reverse;
+    let send = p.direction != Direction::Normal && p.proto == Proto::Tcp;
+    (recv, send)
+}
+
+/// One direction's byte count, and since when it has stood still.
+struct Idle {
+    bytes: u64,
+    since: Instant,
+}
+
+impl Idle {
+    fn new(now: Instant) -> Idle {
+        Idle { bytes: 0, since: now }
+    }
+
+    /// Whether the count has stood still for more than NO_DATA_SECS at `now`.
+    fn stalled(&mut self, bytes: u64, now: Instant) -> bool {
+        if bytes != self.bytes {
+            (self.bytes, self.since) = (bytes, now);
+            return false;
+        }
+        now.saturating_duration_since(self.since).as_secs_f64() > NO_DATA_SECS
     }
 }
 

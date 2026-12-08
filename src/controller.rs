@@ -76,6 +76,13 @@ fn leftovers_in(rules: &[firewall::Rule]) -> usize {
     firewall::leftovers(rules, firewall::user_sid(), &firewall::alive)
 }
 
+/// The server's note on a network Windows does not call Private (VibeServe's words): the rule
+/// would not apply there, and how to make the network Private.
+fn not_private_note(st: &firewall::Status) -> String {
+    let net = if st.profiles.is_empty() { "This network is not Private".to_string() } else { format!("This network is not Private ({})", st.profiles) };
+    format!("{net}. VibePerf's firewall rule works on Private networks only, so other PCs cannot reach this server here. To let them, set this network to Private in Windows Settings.")
+}
+
 /// The question's words about this exe's block rules: what they do, that where they came from
 /// is unknown, and each one by name and profiles (at most 8 named; the names are untrusted).
 fn block_list(blocks: &[BlockRule]) -> String {
@@ -1308,13 +1315,16 @@ impl App {
                 return self.launch_server(port, ("Windows Firewall blocks all incoming connections on this network (Windows Security > Firewall): other PCs cannot reach this server.".into(), 2));
             }
             Ok(_) if c.allowed && c.blocks.is_empty() => return self.launch_server(port, ("An allow rule for VibePerf is already in place.".into(), 0)),
+            // VibePerf's rule applies on Private networks only: on any other it would let no one
+            // in, so Windows is not asked, and the note says how to share.
+            Ok(st) if st.active & firewall::PRIVATE == 0 => return self.launch_server(port, (not_private_note(st), 2)),
             _ => {}
         }
         let profiles = c.status.as_ref().map(|s| s.profiles.clone()).unwrap_or_default();
         let on = if profiles.is_empty() { "Windows Firewall is on".to_string() } else { format!("Windows Firewall is on for this network ({profiles})") };
         let blocks = block_list(&c.blocks);
         let unknown = if c.status.is_err() { "Windows Firewall's state could not be read. ".to_string() } else { String::new() };
-        let body = format!("{unknown}{on}: other PCs cannot reach the server without a rule. VibePerf adds two inbound rules, TCP and UDP {port}, for VibePerf.exe only and from your local subnet only (on any kind of network, public Wi-Fi too), and removes them when the server stops or VibePerf closes.{blocks}");
+        let body = format!("{unknown}{on}: other PCs cannot reach the server without a rule. VibePerf adds two inbound rules, TCP and UDP {port}, for VibePerf.exe only, from your local subnet only and on Private networks only, and removes them when the server stops or VibePerf closes.{blocks}");
         self.st.borrow_mut().consent = Some((epoch, port, c.blocks.len()));
         if let Some(ui) = self.ui() {
             ui.set_fw_body(s(&body));

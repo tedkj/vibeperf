@@ -1,6 +1,6 @@
 [package]
 name = "vibeperf"
-version = "0.2.2-preview"
+version = "0.2.3"
 description = "VibePerf: Real network speed between two PCs or to any iperf3 server, and how much the delay grows under load."
 authors = ["Ted K. Johansen"]
 license = "AGPL-3.0-only"

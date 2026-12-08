@@ -106,7 +106,7 @@ A real run against this PC, where nothing listened, trimmed where it says `...`:
 > VibePerf-cli.exe run 127.0.0.1 --for 2s --no-latency
 {
   "app": "vibeperf",
-  "version": "0.2.2-preview",
+  "version": "0.2.3",
   "contract": 2,
   "elevated": false,
   "command": "run",
@@ -153,7 +153,7 @@ Kenneth Johansen" (the certificate's name; right-click, Properties › Digital S
 the installer's SHA-256 with the one on the release page:
 
 ```powershell
-Get-FileHash .\VibePerf_0.2.2-preview_x64-setup.exe
+Get-FileHash .\VibePerf_0.2.3_x64-setup.exe
 ```
 
 Builds are not reproducible yet. The hash and the signature show that your download is the

@@ -8,7 +8,12 @@
 //! its own app (SOL-PERF-1): it opens the pipe at identification level (`SECURITY_SQOS_PRESENT |
 //! SECURITY_IDENTIFICATION`: the server cannot act as it) and serves only if the pipe's server
 //! is the parent named on its command line and runs this very exe (`QueryFullProcessImageNameW`,
-//! compared by file identity, `FILE_ID_INFO`, never by path). The helper takes one value from the pipe, the
+//! compared by file identity, `FILE_ID_INFO`, never by path). The app checks the helper the same
+//! way through the handle the launch gave back. A helper running as another account's
+//! administrator may not open the app's process by default, so before the launch the app lets
+//! elevated Administrators wait on it and ask which exe it runs (those rights only); a helper that
+//! still cannot ends with its own code, and the app says in plain words what happened and what to
+//! do. The helper takes one value from the pipe, the
 //! port (1-65535), and one flag (remove this exe's block rules); everything else (its own
 //! path, the rules' names, scope and group) it decides itself. It adds the rules, answers, and
 //! stays while the app serves; it removes the rules when told, when the pipe closes or when the
@@ -227,9 +232,33 @@ fn serve_with_reader(mut pipe: std::fs::File, parent: RawHandle, owner: Owner, u
     (0, Some(reader_thread))
 }
 
+/// The helper's exit code when Windows did not let it open the app's process to check it: it
+/// runs as another account's administrator, and was kept out. Nothing was changed.
+pub const EXIT_NO_REACH: u32 = 7;
+
+/// Why the helper ended before it connected, from its exit code: plain words for a helper that
+/// could not check the app (another account's administrator, kept out), else the general line.
+pub fn ended_words(exit: Option<u32>) -> String {
+    match exit {
+        Some(EXIT_NO_REACH) => "the firewall helper ran as the administrator whose password was typed, and Windows did not let it check VibePerf, so nothing was changed. Sign in to Windows as that administrator and run VibePerf there, or use an account that is an administrator itself".into(),
+        _ => "the firewall helper ended before it connected".into(),
+    }
+}
+
+/// The helper Windows started connected, but its exe could not be checked through the handle
+/// the launch gave back.
+pub fn unchecked_helper() -> String {
+    "Windows started the firewall helper, but VibePerf could not check that it is VibePerf, so it was closed and nothing was changed".into()
+}
+
+/// The alarm for a process on the helper's pipe that is not the one VibePerf started.
+pub const STRANGER: &str = "something other than the firewall helper connected to its pipe";
+
 /// `VibePerf.exe --firewall <32 hex> <parent pid>` (taken apart by `command_line`, lib.rs):
-/// connect to the parent's pipe and serve. The exit code is for the record only (nobody waits
-/// for it but the parent).
+/// connect to the parent's pipe and serve. The exit code is read by the parent: 0 done, 1 the
+/// firewall refused or the pipe broke, 2 a bad id or request, 3 its own path unknown, 4 the parent is gone, 5 no
+/// pipe, 6 the pipe's server is not the parent running this exe, 7 (`EXIT_NO_REACH`) Windows did
+/// not let it open the parent to check it, before anything was done.
 pub fn run(id: &str, pid: u32) -> i32 {
     let Some(exe) = crate::host::own_exe() else { return 3 };
     run_with(id, pid, &exe, &firewall::System, MAX_LIFE)
@@ -244,36 +273,88 @@ fn run_with(id: &str, pid: u32, exe: &Path, fw: &dyn Firewall, life: Duration) -
     }
     // The parent first, then its pipe: the PID cannot be reused while this handle is held, and
     // the pipe's server PID is the PID of the process that made the pipe (RP-2).
-    // SAFETY: plain arguments; the handle is closed by the OwnedHandle.
-    let parent = unsafe { OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
-    if parent.is_null() {
-        return 4;
-    }
-    let parent = unsafe { OwnedHandle::from_raw_handle(parent as RawHandle) };
+    let parent = match open_parent(pid) {
+        Ok(p) => p,
+        Err(code) => return code,
+    };
     // The app the rules belong to: its id and start time, and the user it runs as.
     let Some(started) = firewall::started(pid) else { return 4 };
     let Some(pipe) = open_pipe(&pipe_path(id), Duration::from_secs(10)) else { return 5 };
-    if !server_is(&pipe, pid, exe) {
-        return 6;
+    if let Err(code) = server_is(&pipe, pid, exe) {
+        return code;
     }
     let user = firewall::process_user(std::os::windows::io::AsHandle::as_handle(&parent)).unwrap_or_default();
     serve(pipe, parent.as_raw_handle(), Owner { pid, started }, &user, fw, exe, life)
 }
 
-/// The pipe's server is process `pid`, running `exe` (the same file, by identity).
-fn server_is(pipe: &std::fs::File, pid: u32, exe: &Path) -> bool {
+/// The helper's handle to its parent, to wait on it and check it (`ADMIN_RIGHTS`, no more). Err:
+/// `EXIT_NO_REACH` when Windows refused it (across accounts this works only because the app let
+/// elevated Administrators in first), else 4, the parent is gone.
+fn open_parent(pid: u32) -> Result<OwnedHandle, i32> {
+    // SAFETY: plain arguments; the handle is closed by the OwnedHandle.
+    let h = unsafe { OpenProcess(ADMIN_RIGHTS, 0, pid) };
+    if h.is_null() {
+        return Err(if unsafe { GetLastError() } == ERROR_ACCESS_DENIED { EXIT_NO_REACH as i32 } else { 4 });
+    }
+    Ok(unsafe { OwnedHandle::from_raw_handle(h as RawHandle) })
+}
+
+/// The pipe's server is process `pid`, running `exe` (the same file, by identity). Err: the exit
+/// code, `EXIT_NO_REACH` when the server could not be opened to check it, else 6.
+fn server_is(pipe: &std::fs::File, pid: u32, exe: &Path) -> Result<(), i32> {
     let mut server = 0u32;
     // SAFETY: our pipe handle and an out value.
     let ok = unsafe { GetNamedPipeServerProcessId(pipe.as_raw_handle() as HANDLE, &mut server) } != 0;
-    ok && server == pid && runs(server, exe)
+    if !ok || server != pid || server == 0 {
+        return Err(6);
+    }
+    let img = image_of(server).ok_or(EXIT_NO_REACH as i32)?;
+    if same_file(&img, exe) { Ok(()) } else { Err(6) }
 }
 
-/// The app's pipe's client is process `pid` (the one the app launched), running `exe`.
-fn client_is(pipe: HANDLE, pid: u32, exe: &Path) -> bool {
+/// Who is on the app's pipe, against the process the app launched.
+#[derive(Debug, PartialEq, Eq)]
+enum Client {
+    /// The launched process, running `exe`.
+    Ours,
+    /// Another process than the launched one: an alarm.
+    Stranger,
+    /// The launched process, but running `exe` could not be confirmed (its exit code, once it
+    /// has ended, says why).
+    Unchecked,
+    /// Windows could not name the client (it may be gone already).
+    Nameless,
+}
+
+/// The app's pipe's client against `process` (the handle the launch gave back): the same id, and
+/// its exe, asked through that handle (never by opening its id again), is `exe`.
+fn client_is(pipe: HANDLE, process: HANDLE, exe: &Path) -> Client {
     let mut client = 0u32;
-    // SAFETY: our pipe handle and an out value.
+    // SAFETY: our pipe handle and an out value; our process handle.
     let ok = unsafe { GetNamedPipeClientProcessId(pipe, &mut client) } != 0;
-    ok && client == pid && runs(client, exe)
+    let pid = unsafe { GetProcessId(process) };
+    if !ok {
+        return Client::Nameless;
+    }
+    if pid != 0 && client != pid {
+        return Client::Stranger;
+    }
+    match image_of_handle(process) {
+        Some(img) if pid != 0 && same_file(&img, exe) => Client::Ours,
+        _ => Client::Unchecked,
+    }
+}
+
+/// How long the app waits for a helper that broke off to end, to read why from its exit code.
+/// Only a failure waits this long; a helper ending on its own takes far less, even on a busy PC.
+const ENDED_WAIT: u32 = 5000;
+
+/// The exit code of `process` once it has ended, waiting at most `ENDED_WAIT` (None: still
+/// running, or not readable).
+fn ended(process: HANDLE) -> Option<u32> {
+    let mut code = 0u32;
+    // SAFETY: a process handle the caller holds open; a bounded wait and an out value.
+    unsafe { WaitForSingleObject(process, ENDED_WAIT) == WAIT_OBJECT_0 && GetExitCodeProcess(process, &mut code) != 0 && code != STILL_ACTIVE as u32 }.then_some(code)
 }
 
 // ---------- who is at the other end: file identity, not names ----------
@@ -335,17 +416,23 @@ fn image_of(pid: u32) -> Option<std::path::PathBuf> {
     if h.is_null() {
         return None;
     }
-    let mut buf = vec![0u16; 32_768];
-    let mut n = buf.len() as u32;
-    // SAFETY: a buffer and its length in units.
-    let ok = unsafe { QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, buf.as_mut_ptr(), &mut n) } != 0;
+    let img = image_of_handle(h);
     unsafe { CloseHandle(h) };
-    ok.then(|| crate::host::path_from_wide(&buf[..n as usize]))
+    img
 }
 
-/// Process `pid` is a real one and runs `exe`.
-fn runs(pid: u32, exe: &Path) -> bool {
-    pid != 0 && image_of(pid).is_some_and(|img| same_file(&img, exe))
+/// The image path of a process we hold a handle to. The app asks the helper it launched this
+/// way: when the helper runs as another account's administrator, opening it again by its id is
+/// refused, while the handle Windows gave back at the launch can still be asked.
+fn image_of_handle(h: HANDLE) -> Option<std::path::PathBuf> {
+    if h.is_null() {
+        return None;
+    }
+    let mut buf = vec![0u16; 32_768];
+    let mut n = buf.len() as u32;
+    // SAFETY: a process handle the caller holds open, a buffer and its length in units.
+    let ok = unsafe { QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, buf.as_mut_ptr(), &mut n) } != 0;
+    ok.then(|| crate::host::path_from_wide(&buf[..n as usize]))
 }
 
 pub fn pipe_path(id: &str) -> String {
@@ -399,6 +486,10 @@ impl Launcher for Elevated {
         use windows_sys::Win32::System::Com::{COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx};
         use windows_sys::Win32::UI::Shell::{SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW};
         use windows_sys::Win32::UI::WindowsAndMessaging::SW_HIDE;
+        // The helper may run as another account's administrator (a password typed at the
+        // prompt): let it wait on this process and check it. If that fails, the helper says so
+        // by its exit code.
+        let _ = admit_admins();
         let verb = crate::host::wide("runas");
         let file = crate::host::wide_path(exe);
         let params = crate::host::wide(args);
@@ -422,6 +513,61 @@ impl Launcher for Elevated {
             }
             Ok(OwnedHandle::from_raw_handle(info.hProcess as RawHandle))
         }
+    }
+}
+
+/// What elevated Administrators may do to the app's process: wait for it to end and ask which exe
+/// it runs (and its start time and token, which the same right covers), nothing more. The helper
+/// opens its parent with exactly these.
+pub const ADMIN_RIGHTS: u32 = PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION;
+
+/// Adds one entry to this process's own access list: Administrators get `ADMIN_RIGHTS`. A
+/// process's default list admits only its own account, SYSTEM and its logon session, so a helper
+/// running as another account's administrator could not check it is talking to VibePerf, nor
+/// wait for it to end. An unelevated administrator holds Administrators deny-only, so only an
+/// elevated one gains this, and an elevated administrator can already do far more. The entries
+/// already there stay as they are. Ok, or the Win32 code (the caller carries on: the helper then
+/// ends with its own code and the app says what to do).
+pub fn admit_admins() -> Result<(), u32> {
+    use windows_sys::Win32::Security::Authorization::{EXPLICIT_ACCESS_W, GRANT_ACCESS, GetSecurityInfo, NO_MULTIPLE_TRUSTEE, SE_KERNEL_OBJECT, SetEntriesInAclW, SetSecurityInfo, TRUSTEE_IS_SID, TRUSTEE_IS_WELL_KNOWN_GROUP, TRUSTEE_W};
+    use windows_sys::Win32::Security::{ACL, CreateWellKnownSid, DACL_SECURITY_INFORMATION, NO_INHERITANCE, PSECURITY_DESCRIPTOR, SECURITY_MAX_SID_SIZE, WinBuiltinAdministratorsSid};
+    let mut admins = vec![0u64; (SECURITY_MAX_SID_SIZE as usize).div_ceil(8)];
+    let mut admins_len = SECURITY_MAX_SID_SIZE;
+    // SAFETY: a buffer of SECURITY_MAX_SID_SIZE bytes for the well-known SID, its size given.
+    if unsafe { CreateWellKnownSid(WinBuiltinAdministratorsSid, std::ptr::null_mut(), admins.as_mut_ptr().cast(), &mut admins_len) } == 0 {
+        return Err(unsafe { GetLastError() });
+    }
+    // SAFETY: the pseudo handle of this process (all access, READ_CONTROL and WRITE_DAC with it);
+    // `dacl` points into `sd`, which the system allocated and is freed once below, after the last
+    // use of `dacl`; the new list is the system's too, freed once after it is set.
+    unsafe {
+        let me = GetCurrentProcess();
+        let mut dacl: *mut ACL = std::ptr::null_mut();
+        let mut sd: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+        let e = GetSecurityInfo(me, SE_KERNEL_OBJECT, DACL_SECURITY_INFORMATION, std::ptr::null_mut(), std::ptr::null_mut(), &mut dacl, std::ptr::null_mut(), &mut sd);
+        if e != ERROR_SUCCESS {
+            return Err(e);
+        }
+        if dacl.is_null() {
+            // No list at all admits everyone already; a list of one entry would shut out the rest.
+            LocalFree(sd as HLOCAL);
+            return Ok(());
+        }
+        let ea = EXPLICIT_ACCESS_W {
+            grfAccessPermissions: ADMIN_RIGHTS,
+            grfAccessMode: GRANT_ACCESS,
+            grfInheritance: NO_INHERITANCE,
+            Trustee: TRUSTEE_W { pMultipleTrustee: std::ptr::null_mut(), MultipleTrusteeOperation: NO_MULTIPLE_TRUSTEE, TrusteeForm: TRUSTEE_IS_SID, TrusteeType: TRUSTEE_IS_WELL_KNOWN_GROUP, ptstrName: admins.as_mut_ptr().cast() },
+        };
+        let mut new: *mut ACL = std::ptr::null_mut();
+        let e = SetEntriesInAclW(1, &ea, dacl, &mut new);
+        LocalFree(sd as HLOCAL);
+        if e != ERROR_SUCCESS {
+            return Err(e);
+        }
+        let e = SetSecurityInfo(me, SE_KERNEL_OBJECT, DACL_SECURITY_INFORMATION, std::ptr::null_mut(), std::ptr::null_mut(), new, std::ptr::null());
+        LocalFree(new as HLOCAL);
+        if e == ERROR_SUCCESS { Ok(()) } else { Err(e) }
     }
 }
 
@@ -560,19 +706,34 @@ pub fn start(launcher: &dyn Launcher, exe: &Path, req: &Request) -> Result<Sessi
                 let mut n = 0;
                 GetOverlappedResultEx(h, &ov, &mut n, INFINITE, 0);
             }
-            return Err(Launch::Failed(if w == WAIT_OBJECT_0 + 1 { "the firewall helper ended before it connected".into() } else { "the firewall helper did not connect in time".into() }));
+            return Err(Launch::Failed(if w == WAIT_OBJECT_0 + 1 { ended_words(ended(process.as_raw_handle() as HANDLE)) } else { "the firewall helper did not connect in time".into() }));
         }
     }
-    // Only the process we launched, running this very exe, may be the client.
-    // SAFETY: our process handle.
-    let theirs = unsafe { GetProcessId(process.as_raw_handle() as HANDLE) };
+    // Only the process we launched, running this very exe, may be the client, asked through the
+    // handle the launch gave back (a helper running as another account's administrator refuses
+    // to be opened again by its id).
+    let ph = process.as_raw_handle() as HANDLE;
     let own = crate::host::own_exe().unwrap_or_default();
-    if !client_is(h, theirs, &own) {
-        return Err(Launch::Failed("something other than the firewall helper connected to its pipe".into()));
+    match client_is(h, ph, &own) {
+        Client::Ours => {}
+        Client::Stranger => return Err(Launch::Failed(STRANGER.into())),
+        // Our helper, or a client already gone: a helper that ended says why by its code.
+        c => {
+            return Err(Launch::Failed(match ended(ph) {
+                Some(code) => ended_words(Some(code)),
+                None if c == Client::Unchecked => unchecked_helper(),
+                None => STRANGER.into(),
+            }));
+        }
     }
+    // A helper that could not check the app connects and ends at once: its code says so.
+    let no_reach = |e: String| match ended(ph) {
+        Some(EXIT_NO_REACH) => Launch::Failed(ended_words(Some(EXIT_NO_REACH))),
+        _ => Launch::Failed(e),
+    };
     let mut msg = line(req);
-    ov_io(h, &mut msg, true, Duration::from_secs(5)).map_err(Launch::Failed)?;
-    let reply = read_reply(h, Duration::from_secs(30)).map_err(Launch::Failed)?;
+    ov_io(h, &mut msg, true, Duration::from_secs(5)).map_err(no_reach)?;
+    let reply = read_reply(h, Duration::from_secs(30)).map_err(no_reach)?;
     if !reply.ok {
         return Err(Launch::Failed(if reply.error.is_empty() { "the firewall helper could not change the rules".into() } else { reply.error.clone() }));
     }

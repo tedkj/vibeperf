@@ -24,7 +24,8 @@ Slint interface, with no browser engine inside.
   reach the server. A Domain network (a company's) cannot be used for this. If you say
   no, VibePerf still works as a client. VibePerf itself never runs elevated. The helper is this
   same program, VibePerf.exe, started again with administrator rights. The Windows prompt shows
-  its publisher. Check it before you agree.
+  its publisher. Check it before you agree. It also works when a standard user types an
+  administrator's name and password (or PIN) at the Windows prompt.
 - **A test it serves** lasts at most an hour, and ends when the other PC stops taking data for 120
   seconds. A client may ask for socket buffers of up to 64 MiB each and 256 MiB for the whole test.
   An iperf3 client that asks for more, such as a test longer than an hour or a buffer over 64 MiB a

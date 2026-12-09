@@ -188,9 +188,9 @@ The app is then at `target\release\vibeperf.exe`, its command line at
 
 The test suites are kept out of this repository. Comments in the code that name a file under
 `tests/` refer to them. Short codes in comments, such as RAB-3, and mentions of SPEC or DECISIONS
-point to the author's own notes, which are not published. `cli_guard.rs`, `cli_core.rs` and
-`cli_runs.rs` are the same files in every VibeWare app that has them, byte for byte. Not every
-app uses every part of them. `cargo audit` reports 0 vulnerabilities and a handful of
+point to the author's own notes, which are not published. The command line's shared plumbing
+(`cli_guard`, `cli_core` and `cli_runs`) is the `vibeware-cli` library, the same for every
+VibeWare app. Not every app uses every part of it. `cargo audit` reports 0 vulnerabilities and a handful of
 "unmaintained" notices for crates the UI toolkit (Slint) pulls in.
 
 ### Building the installer

@@ -23,6 +23,7 @@ pub mod latency;
 pub mod launch;
 pub mod meter;
 pub mod netinfo;
+pub mod portable;
 pub mod prefs;
 pub mod proto;
 pub mod run;

@@ -53,17 +53,26 @@ fn main() -> Result<(), slint::PlatformError> {
             Vec::new()
         }
     };
+    // Portable (a `portable` file beside the exe, or a removable disk) is decided before any
+    // prefs are read, from the exe's final path.
+    let exe = vibeperf::portable::final_path(&std::env::current_exe().unwrap_or_default());
     #[allow(unused_mut)]
-    let mut paths = vibeperf::host::paths();
+    let mut mode = vibeperf::portable::detect(&exe);
+    #[allow(unused_mut)]
+    let mut paths = match &mode {
+        vibeperf::portable::Mode::Installed => vibeperf::host::paths(),
+        vibeperf::portable::Mode::Portable { dir } | vibeperf::portable::Mode::ReadOnly { dir } => vibeperf::portable::paths(dir),
+    };
     #[allow(unused_mut)]
     let mut bind = vibeperf::controller::SERVER_BIND;
     // Live checks and measurements only: the app's folders in a place of the developer's choosing,
-    // so nothing touches the real profile, and (VIBEPERF_DEV_BIND) a server on loopback only.
-    // Never in a shipped build.
+    // so nothing touches the real profile (it wins over portable), and (VIBEPERF_DEV_BIND) a
+    // server on loopback only. Never in a shipped build.
     #[cfg(feature = "dev-hooks")]
     {
         if let Some(home) = std::env::var_os("VIBEPERF_DEV_HOME").map(std::path::PathBuf::from) {
             paths = vibeperf::host::Paths { config: home.join("config"), local_data: home.join("local") };
+            mode = vibeperf::portable::Mode::Installed;
         }
         if let Some(b) = std::env::var("VIBEPERF_DEV_BIND").ok().and_then(|b| b.parse().ok()) {
             bind = b;
@@ -73,7 +82,10 @@ fn main() -> Result<(), slint::PlatformError> {
     // old binding is gone (`dev_probe`).
     #[cfg(feature = "dev-hooks")]
     let paths = dev_probe(paths);
-    let prefs = vibeperf::prefs::Store::new(paths.config.join("prefs.json"));
+    // A write-protected stick: the saved settings and tests are read, and changes live in memory
+    // (never the profile).
+    let file = paths.config.join("prefs.json");
+    let prefs = if matches!(mode, vibeperf::portable::Mode::ReadOnly { .. }) { vibeperf::prefs::Store::memory_only(file) } else { vibeperf::prefs::Store::new(file) };
     let ui = vibeperf::window(prefs.clone())?;
     // The one place that names the real release-list fetcher (tests/pe.rs checks it): every test
     // hands the controller a fake, so no test goes online. This exe's unit-test build has no
@@ -82,7 +94,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let fetch = std::sync::Arc::new(net::fetch_release_list);
     #[cfg(test)]
     let fetch = std::sync::Arc::new(|_: &str| vibeperf::check::Fetched::Failed("a test build has no fetcher".into()));
-    let mut svc = vibeperf::controller::Services::system(&paths, fetch);
+    let mut svc = vibeperf::controller::Services::system(&paths, fetch, mode);
     svc.bind = bind;
     let app = vibeperf::controller::App::attach(&ui, prefs, svc);
     app.command_line(&args);

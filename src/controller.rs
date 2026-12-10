@@ -13,6 +13,7 @@ use crate::client::{self, Client, Live, Phase, Request};
 use crate::firewall;
 use crate::helper::{self, Launch, Launcher};
 use crate::history::{self, Event, HistoryChange};
+use crate::portable::Mode;
 use crate::netinfo::{self, Local};
 use crate::prefs::{Change, Store};
 use crate::proto::{Direction, Proto};
@@ -137,6 +138,9 @@ pub struct Services {
     pub fetch: Fetcher<str, Fetched>,
     /// What the check holds the list to: the app, its version, the list's key, the code signer.
     pub release: Release,
+    /// Installed, or a portable copy (settings and tests beside the exe, or in memory on a
+    /// read-only stick).
+    pub mode: Mode,
 }
 
 /// A blocking call the check's worker makes.
@@ -145,7 +149,7 @@ pub type Fetcher<A, R> = Arc<dyn Fn(&A) -> R + Send + Sync>;
 impl Services {
     /// The real services. `fetch` is the release-list fetcher: `main` hands in the exe's
     /// `net::fetch_release_list`, and is the only place that names it.
-    pub fn system(paths: &crate::host::Paths, fetch: Fetcher<str, Fetched>) -> Services {
+    pub fn system(paths: &crate::host::Paths, fetch: Fetcher<str, Fetched>, mode: Mode) -> Services {
         // The exe's identity as this process started from it, taken now, before an install
         // could replace it, and handed to every check.
         let started = crate::trust::exe_identity();
@@ -173,12 +177,16 @@ impl Services {
             inspect: Arc::new(move |installed: &bool| crate::trust::inspect_from(started, &crate::trust::own_exe(), *installed)),
             fetch,
             release: Release::this(),
+            mode,
         }
     }
 }
 
 /// How often the window looks whether a running check has its answer.
 const CHECK_POLL_MS: u64 = 50;
+
+/// What a portable copy leaves on the PC anyway, said in the Portable chip's tip.
+const PORTABLE_TRACE: &str = "Nothing goes to this PC's profile or registry but the firewall rules the server asks for while it runs (removed when it stops), and Windows still records that a program ran (Prefetch, recent-programs lists).";
 
 /// `fetch` on a thread of its own, waited for at most `deadline` (FETCH_DEADLINE):
 /// past it the answer is `TimedOut`, whatever the site or a proxy is doing, and the thread is
@@ -461,7 +469,7 @@ impl App {
         let prefs_tx = prefs_writer(store.clone(), prefs_pending.clone());
         let history_events = Arc::new(Mutex::new(Vec::new()));
         let history_pending = Arc::new(AtomicUsize::new(0));
-        let (htx, hthread) = history::thread(svc.history.clone(), history_events.clone(), history_pending.clone());
+        let (htx, hthread) = history::thread(svc.history.clone(), matches!(svc.mode, Mode::ReadOnly { .. }), history_events.clone(), history_pending.clone());
         let app = Rc::new(App {
             ui: ui.as_weak(),
             svc,
@@ -492,9 +500,18 @@ impl App {
         ui.set_toasts(ModelRc::from(app.toasts.clone()));
         ui.set_check_rows(ModelRc::from(app.check_rows.clone()));
         app.show_rows(&Rows::idle());
-        // About's version line (no portable mode: always the installed copy).
+        // About's version line.
         let bits = if cfg!(target_pointer_width = "64") { "64-bit" } else { "32-bit" };
-        ui.set_about_line(s(format!("version {} · {bits} · installed for you", crate::VERSION)));
+        let how = if app.svc.mode.portable() { "portable" } else { "installed for you" };
+        ui.set_about_line(s(format!("version {} · {bits} · {how}", crate::VERSION)));
+        // The Portable chip: where the settings and tests are, and what stays on the PC anyway.
+        ui.set_portable(app.svc.mode.portable());
+        let data = app.svc.mode.dir().map(|d| d.join(crate::portable::DATA).display().to_string()).unwrap_or_default();
+        ui.set_portable_tip(s(match &app.svc.mode {
+            Mode::Portable { .. } => format!("Settings and tests are kept in {data}. {PORTABLE_TRACE}"),
+            Mode::ReadOnly { .. } => format!("{data} cannot be written: settings and tests are kept until VibePerf closes. {PORTABLE_TRACE}"),
+            Mode::Installed => String::new(),
+        }));
         ui.set_tiles(ModelRc::from(app.tiles.clone()));
         ui.set_stream_rows(ModelRc::from(app.streams.clone()));
         ui.set_history(ModelRc::from(app.history_rows.clone()));
@@ -504,8 +521,13 @@ impl App {
         ui.set_hints(ModelRc::from(app.hints.clone()));
         app.wire(ui);
         app.load_fields();
-        if app.store.broken() {
+        if app.store.broken() && app.store.is_memory_only() {
+            app.toast("prefs.json could not be read: the settings are back to their defaults.", ToastKind::Error);
+        } else if app.store.broken() {
             app.toast("prefs.json could not be read: the settings are back to their defaults, and the old file will be kept as prefs.json.broken.", ToastKind::Error);
+        }
+        if matches!(app.svc.mode, Mode::ReadOnly { .. }) {
+            app.toast("Portable, read-only: settings and tests will not be kept.", ToastKind::Info);
         }
         app.check_stale_rules();
         app.refresh_all();
@@ -583,8 +605,9 @@ impl App {
         self.st.borrow_mut().check_rx = Some(rx);
         ui.set_checking(true);
         let (inspect, fetch, release) = (self.svc.inspect.clone(), self.svc.fetch.clone(), self.svc.release.clone());
-        // No portable mode: always the installed copy, so the uninstaller is checked too.
-        let installed = true;
+        // Installed: the uninstaller and the command line are checked too; a portable copy has
+        // only its exe to compare.
+        let installed = !self.svc.mode.portable();
         std::thread::spawn(move || {
             let local = inspect(&installed);
             // The exe updated or replaced under this one while it ran: nothing to compare.
@@ -1020,7 +1043,11 @@ impl App {
                 }
                 Event::Garbled => {
                     self.st.borrow_mut().history_loaded = true;
-                    self.toast("history.json could not be read: a new history starts, and the old file will be kept as history.json.broken.", ToastKind::Error);
+                    if matches!(self.svc.mode, Mode::ReadOnly { .. }) {
+                        self.toast("history.json could not be read: a new history starts.", ToastKind::Error);
+                    } else {
+                        self.toast("history.json could not be read: a new history starts, and the old file will be kept as history.json.broken.", ToastKind::Error);
+                    }
                 }
                 Event::Blind(why) => {
                     let mut st = self.st.borrow_mut();
@@ -1766,6 +1793,7 @@ impl App {
             (if n == 0 { "Ready".to_string() } else { format!("Ready · {n} test{} in the history", if n == 1 { "" } else { "s" }) }, String::new())
         };
         drop(st);
+        let left = if self.svc.mode.portable() { format!("Portable · {left}") } else { left };
         ui.set_status_left(s(left));
         ui.set_status_right(s(netinfo::clean(&right)));
     }

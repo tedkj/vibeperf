@@ -500,9 +500,13 @@ pub struct Services {
     /// This PC's offset from UTC in minutes at a moment (unix seconds): `cli_core::local_offset_min`.
     pub offset: fn(i64) -> Option<i32>,
     /// The app's folders (`folders`): run files go to `local_data\runs`, the window's history is
-    /// `local_data\history.json` (read only); nothing is written into either but the run
-    /// machinery's own files.
+    /// `local_data\history.json` (written only by `run --keep` and `label`, under the window's
+    /// lock); nothing else is written into either but the run machinery's own files.
     pub paths: crate::host::Paths,
+    /// The other place the window's folders could be (installed or portable): never written into.
+    pub also: Vec<PathBuf>,
+    /// A portable copy's exe folder: its `VibePerf-data` is made right before the first write.
+    pub portable: Option<PathBuf>,
     pub spawn: Spawn,
     /// Whether the process of this id, started then (ms since 1970, when known), still runs.
     pub alive: Box<dyn Fn(u32, Option<i64>) -> bool>,
@@ -531,7 +535,7 @@ pub struct Services {
 impl Services {
     /// The real services: the window's engine with Windows' ICMP, Windows' resolver, adapters,
     /// routes and connection cost, the system clocks, these folders.
-    pub fn system(paths: crate::host::Paths) -> Services {
+    pub fn system(home: Home) -> Services {
         let elevated = guard::elevation();
         Services {
             start_test: Box::new(|req| crate::client::start(req, std::sync::Arc::new(latency::Icmp))),
@@ -543,7 +547,9 @@ impl Services {
             pause: Box::new(|ms| std::thread::sleep(Duration::from_millis(ms))),
             now_ms: Box::new(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)),
             offset: core::local_offset_min,
-            paths,
+            paths: home.paths,
+            also: home.also,
+            portable: home.portable,
             spawn: Box::new(cli_runs::spawn_detached),
             alive: Box::new(cli_runs::process_alive),
             probe: Box::new(guard::probe),
@@ -777,18 +783,46 @@ fn metered_of(cost: Option<u32>) -> Option<bool> {
     cost.map(|c| c & (FIXED | VARIABLE | OVER_LIMIT | ROAMING) != 0)
 }
 
-/// The app's own folders, as the window has them, named without Windows opening them
-/// (`host::paths_unverified`; judged by `cli_guard::on_this_pc` before anything opens them), or a dev home's
-/// in a dev-hooks build with VIBEPERF_DEV_HOME set, as the window's `main` takes it.
-pub fn folders() -> crate::host::Paths {
+/// Where the window keeps its folders, as the command line takes them.
+#[derive(Clone, Debug)]
+pub struct Home {
+    /// The app's folders (`host::paths_unverified`, a portable copy's beside its exe, or a dev home's).
+    pub paths: crate::host::Paths,
+    /// The other place the window's folders could be (installed or portable): never written into.
+    pub also: Vec<PathBuf>,
+    /// A portable copy's exe folder.
+    pub portable: Option<PathBuf>,
+}
+
+/// The app's own folders, as the window takes them: the profile's (named without Windows opening
+/// them, `host::paths_unverified`, and judged by `cli_guard::on_this_pc` before anything opens
+/// them), or a portable copy's beside the exe (a `portable` file there, or a removable disk,
+/// decided by `portable::portable_dir`, which writes nothing: no probe file), or a dev home's in
+/// a dev-hooks build with VIBEPERF_DEV_HOME set, as the window's `main` takes it.
+pub fn folders() -> Home {
+    let exe = crate::portable::final_path(&std::env::current_exe().unwrap_or_default());
+    let installed = crate::host::paths_unverified();
+    let beside = exe.parent().map(crate::portable::paths);
     #[allow(unused_mut)]
-    let mut p = crate::host::paths_unverified();
+    let mut home = match crate::portable::portable_dir(&exe) {
+        Some(d) => Home { paths: crate::portable::paths(&d), also: vec![installed.config, installed.local_data], portable: Some(d) },
+        None => Home { paths: installed, also: beside.map(|b| vec![b.config, b.local_data]).unwrap_or_default(), portable: None },
+    };
     // Live checks only: a dev home stands in for the profile's folders. Never in a shipped build.
     #[cfg(feature = "dev-hooks")]
-    if let Some(home) = std::env::var_os("VIBEPERF_DEV_HOME").map(PathBuf::from) {
-        p = crate::host::Paths { config: home.join("config"), local_data: home.join("local") };
+    if let Some(h) = std::env::var_os("VIBEPERF_DEV_HOME").map(PathBuf::from) {
+        home = Home { paths: crate::host::Paths { config: h.join("config"), local_data: h.join("local") }, also: Vec::new(), portable: None };
     }
-    p
+    home
+}
+
+/// A portable copy that never saved anything has no VibePerf-data yet, and the shared folder
+/// checks make only the folders below it: made right before the first write into it. A failure
+/// (a read-only stick) shows as that write's own refusal next.
+fn make_data_root(svc: &Services) {
+    if let Some(d) = &svc.portable {
+        let _ = crate::portable::make_data_root(d);
+    }
 }
 
 /// What the shared run machinery needs from VibePerf: its error type, its path rule and reader,
@@ -1070,9 +1104,12 @@ impl Places for Services {
     }
 }
 
-/// VibePerf's own folders: settings and local data.
+/// VibePerf's own folders (settings and local data) and the other place the window's folders
+/// could be (installed or portable): nothing is written into either.
 fn own_folders(svc: &Services) -> Vec<PathBuf> {
-    vec![svc.paths.config.clone(), svc.paths.local_data.clone()]
+    let mut own = vec![svc.paths.config.clone(), svc.paths.local_data.clone()];
+    own.extend(svc.also.iter().cloned());
+    own
 }
 
 /// The folders nothing is written into: VibePerf's own that are on this PC, and when elevated the
@@ -2220,6 +2257,7 @@ fn test_run(a: &TestArgs, c: &Chosen, svc: &Services, live: Option<&Live>) -> (R
 /// it, so no background run starts beside it, and no second test), the runs folder held as itself
 /// meanwhile (a link at it or at the data folder refused). The module's refusal in Perf's words.
 fn foreground_slot(svc: &Services) -> Result<cli_runs::Foreground, Failure> {
+    make_data_root(svc);
     cli_runs::foreground_slot(&svc.runs_config()).map_err(|r| {
         let said = match (r.code, r.state.as_deref()) {
             ("busy", Some("cap")) => Some("A test is going on already; one goes at a time."),
@@ -2287,6 +2325,7 @@ fn id_ok(s: &str) -> bool {
 /// in either case.
 fn change_history<R>(svc: &Services, change: impl FnOnce(&mut crate::history::History) -> Result<R, Failure>) -> Result<R, Failure> {
     use crate::store_lock::Refused;
+    make_data_root(svc);
     let path = svc.paths.local_data.join("history.json");
     crate::store_lock::update_locked::<crate::history::History, R, Failure>(&path, crate::store_lock::COMPANION_WAIT, HISTORY_CAP, change).map_err(|e| match e {
         Refused::Declined(f) => f,
@@ -2655,6 +2694,7 @@ fn start_serve(call: &Call, svc: &Services) -> Result<J, Failure> {
     let a = serve_args(parsed);
     let (bind, firewall) = serve_place(&a, svc)?;
     let cfg = svc.runs_config();
+    make_data_root(svc);
     let host = RunHost { svc };
     let now = (svc.now_ms)();
     let (from, to) = (svc.iso(now), svc.iso(now.saturating_add(a.for_ms as i64)));
@@ -2794,6 +2834,7 @@ fn start_run(call: &Call, svc: &Services) -> Result<J, Failure> {
     let a = work_out(parsed, "start")?;
     let c = target_of(&a, None, svc)?;
     let cfg = svc.runs_config();
+    make_data_root(svc);
     let host = RunHost { svc };
     let now = (svc.now_ms)();
     let (from, to) = (svc.iso(now), svc.iso(now.saturating_add(i64::from(a.seconds) * 1000)));

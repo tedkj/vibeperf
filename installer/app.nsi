@@ -401,7 +401,9 @@ Var Lost
 !macroend
 
 ; Settings (%APPDATA%\com.tedkj.vibeperf) and local state (%LOCALAPPDATA%\com.tedkj.vibeperf)
-; stay: a reinstall finds them where they were.
+; stay: a reinstall finds them where they were. An install on a removable disk runs portable
+; (portable.rs), and so does one with a file named portable beside the exe, so its settings and
+; tests are in ${NAME}-data beside the exe: they stay too, and the uninstaller says where.
 Section "Uninstall"
   ; The check is the act: each exe and old copy is held (nothing can start it from then on) and
   ; marked for deletion; only when all six are held and marked are the handles closed, which
@@ -492,4 +494,8 @@ Section "Uninstall"
   Delete "$SMPROGRAMS\${NAME}.lnk"
   RMDir "$INSTDIR"
   DeleteRegKey HKCU "${UNINSTALL_KEY}"
+  ${If} ${FileExists} "$INSTDIR\${NAME}-data\*.*"
+    DetailPrint "Your settings and the tests of every PC this copy was used on were kept in $INSTDIR\${NAME}-data."
+    MessageBox MB_OK|MB_ICONINFORMATION "${NAME} is uninstalled. Your settings and the tests of every PC this copy was used on were kept in $INSTDIR\${NAME}-data. Delete that folder only if you no longer need them." /SD IDOK
+  ${EndIf}
 SectionEnd

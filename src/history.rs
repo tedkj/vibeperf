@@ -88,11 +88,14 @@ pub type HistoryChange = Change<History>;
 /// The history's thread: loads the file, then writes each change onto the newest file, in
 /// order; while the file cannot be read it tries again every 10 s. Its news lands in `events`
 /// (the window polls it).
-pub fn thread(path: PathBuf, events: Arc<Mutex<Vec<Event>>>, pending: Arc<std::sync::atomic::AtomicUsize>) -> (Sender<HistoryChange>, std::thread::JoinHandle<()>) {
+/// `memory_only`: a portable copy whose folder cannot be written reads the file and keeps the new
+/// tests in memory, writing nothing.
+pub fn thread(path: PathBuf, memory_only: bool, events: Arc<Mutex<Vec<Event>>>, pending: Arc<std::sync::atomic::AtomicUsize>) -> (Sender<HistoryChange>, std::thread::JoinHandle<()>) {
     let (tx, rx) = channel::<HistoryChange>();
+    let store = if memory_only { Store::memory_only(path) } else { Store::new(path) };
     let h = std::thread::Builder::new()
         .name("vibeperf-history".into())
-        .spawn(move || run(Store::new(path).locked(), rx, events, pending))
+        .spawn(move || run(store.locked(), rx, events, pending))
         .expect("a thread");
     (tx, h)
 }

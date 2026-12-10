@@ -31,7 +31,14 @@ Slint interface, with no browser engine inside.
   An iperf3 client that asks for more, such as a test longer than an hour or a buffer over 64 MiB a
   socket, is refused with iperf3's own error, which may not name the limit.
 - **Keeps** its settings in `%APPDATA%\com.tedkj.vibeperf` and the last 200 tests in
-  `%LOCALAPPDATA%\com.tedkj.vibeperf`.
+  `%LOCALAPPDATA%\com.tedkj.vibeperf`. Run from a USB stick (or with a file named `portable` next
+  to the exe) it keeps them in `VibePerf-data` beside the exe instead, and writes nothing to the
+  PC's profile or registry. What stays on the PC: the firewall rules the server asks for, while it
+  runs (a rule left by a crash is cleared the next time VibePerf runs on that PC, so one left on a
+  PC the stick never comes back to stays there), any block rules you choose to remove, and what
+  Windows records of every program run (Prefetch, recent-programs lists). On a stick that cannot
+  be written, the settings and tests it finds there are used and new ones last until VibePerf
+  closes.
 
 ## What it connects to
 
@@ -159,10 +166,17 @@ Get-FileHash .\VibePerf_0.2.4_x64-setup.exe
 Builds are not reproducible yet. The hash and the signature show that your download is the
 published file. They do not show that it was built from this source.
 
+There is a portable copy too, `VibePerf_<version>_x64-portable.zip`, on the same release page: the
+same two signed exes with a file named `portable` beside them, and no installer. Unzip it anywhere
+and start `VibePerf.exe`; it keeps what it saves in `VibePerf-data` next to the exe. Its SHA-256 is in
+`SHA256SUMS.txt` as well.
+
 Uninstalling (Settings › Apps) removes the two exes, the licence files, the Start menu shortcut and
 the uninstall entry. Your settings (`%APPDATA%\com.tedkj.vibeperf`) and test history
 (`%LOCALAPPDATA%\com.tedkj.vibeperf`, also where the command line keeps its background runs) stay
-where they are, so a reinstall finds them.
+where they are, so a reinstall finds them. A `VibePerf-data` folder beside the exe stays too, with
+the tests of every PC that copy was used on, and the uninstaller says where it is. Delete those
+folders if you want them gone.
 
 ## What is in this repository
 
@@ -196,7 +210,8 @@ VibeWare app. Not every app uses every part of it. `cargo audit` reports 0 vulne
 ### Building the installer
 
 `installer\build.ps1` builds the app and its installer,
-`target\release\bundle\VibePerf_<version>_x64-setup.exe`. It needs the official NSIS 3.13:
+`target\release\bundle\VibePerf_<version>_x64-setup.exe`, and the portable zip beside it. It
+needs the official NSIS 3.13:
 download `nsis-3.13.zip` from SourceForge (SHA-256
 `ba63dffc4410ee89193e1cb5a41989991bd77c61068da17e3156d136b7b0b3d8`) and unpack it to
 `_tools\nsis-3.13` in the folder that holds this repository (`..\_tools\nsis-3.13`). The script

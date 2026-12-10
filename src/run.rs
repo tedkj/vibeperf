@@ -210,7 +210,7 @@ pub struct Side {
     pub retrans: Option<u64>,
 }
 
-/// A peer's counts (each up to u64::MAX) summed without wrapping (IN-VibePerf-5).
+/// A peer's counts (each up to u64::MAX) summed without wrapping.
 fn total(counts: impl Iterator<Item = u64>) -> u64 {
     counts.fold(0, u64::saturating_add)
 }

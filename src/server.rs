@@ -40,10 +40,10 @@ pub const LOG_MAX: usize = 100;
 pub const UDP_RCVBUF: u32 = 4 << 20;
 pub const UDP_RCVBUF_MAX: u32 = 32 << 20;
 /// At most this many connections at a time may still be sending their cookie during
-/// CREATE_STREAMS (IN-VibePerf-3); when they are all taken, the oldest makes way (RIN1-10).
+/// CREATE_STREAMS; when they are all taken, the oldest makes way.
 pub const MAX_UNPROVEN: usize = 16;
 /// A connection must send its whole cookie within this of its accept (iperf3 sends it right
-/// after connecting), else it is denied and makes way (RIN1-10).
+/// after connecting), else it is denied and makes way.
 pub const COOKIE_WAIT: Duration = Duration::from_secs(3);
 
 #[derive(Clone, Debug)]
@@ -545,7 +545,7 @@ impl Serve {
     /// TCP data streams from the listener: each must open with the test's cookie (a wrong one
     /// gets ACCESS_DENIED and is closed, as iperf3 does), within 10 s in all. The cookies are
     /// read without blocking, every connection's within that same deadline, so a stray or slow
-    /// connection holds up neither the others nor the test (IN-VibePerf-3).
+    /// connection holds up neither the others nor the test.
     fn accept_tcp(&mut self, ctrl: &mut Ctrl, rx: &Receiver<TcpStream>, cookie: &[u8; proto::COOKIE_SIZE], p: &Params, len: u32) -> Result<(), End> {
         let deadline = Instant::now() + STEP_TIMEOUT;
         let mut next = 0;
@@ -575,7 +575,7 @@ impl Serve {
             while i < unproven.len() && next < self.meter.slots.len() {
                 let (s, c, got, since) = &mut unproven[i];
                 if since.elapsed() >= COOKIE_WAIT {
-                    // Silent, or dripping its cookie: it makes way (RIN1-10).
+                    // Silent, or dripping its cookie: it makes way.
                     let (s, ..) = unproven.remove(i);
                     refuse(s);
                     continue;
@@ -617,7 +617,7 @@ impl Serve {
                 }
                 if unproven.len() >= MAX_UNPROVEN {
                     // All taken: the oldest makes way, so strays never keep out a stream that
-                    // sends its cookie at once (RIN1-10).
+                    // sends its cookie at once.
                     let (old, ..) = unproven.remove(0);
                     refuse(old);
                 }
@@ -753,7 +753,7 @@ impl Serve {
         if p.window > 0 {
             hints.push(format!("The client asked for socket buffers of {}: Windows' auto-tuning was off for this test.", run::bytes_text(p.window as u64)));
         }
-        // Only a UDP sender paces (R-PERF-1): TCP takes no rate, so nothing was paced there.
+        // Only a UDP sender paces: TCP takes no rate, so nothing was paced there.
         if let (Some(asked), true) = (p.bandwidth_capped_from, p.proto == Proto::Udp && p.direction != Direction::Normal) {
             hints.push(format!("The client asked for {} per stream; this server sends at most {} per stream, so it paced to that.", run::rate_text(asked as f64 / 1e6), run::rate_text(crate::MAX_BITRATE as f64 / 1e6)));
         }

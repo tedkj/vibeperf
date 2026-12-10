@@ -147,7 +147,7 @@ impl Services {
     /// `net::fetch_release_list`, and is the only place that names it.
     pub fn system(paths: &crate::host::Paths, fetch: Fetcher<str, Fetched>) -> Services {
         // The exe's identity as this process started from it, taken now, before an install
-        // could replace it, and handed to every check (FED3, RVD7).
+        // could replace it, and handed to every check.
         let started = crate::trust::exe_identity();
         let exe = crate::host::own_exe().unwrap_or_default();
         let e2 = exe.clone();
@@ -180,7 +180,7 @@ impl Services {
 /// How often the window looks whether a running check has its answer.
 const CHECK_POLL_MS: u64 = 50;
 
-/// `fetch` on a thread of its own, waited for at most `deadline` (FETCH_DEADLINE, review RAB-3):
+/// `fetch` on a thread of its own, waited for at most `deadline` (FETCH_DEADLINE):
 /// past it the answer is `TimedOut`, whatever the site or a proxy is doing, and the thread is
 /// left to end by itself (the real fetcher's read loop stops at the same deadline, and WinHTTP's
 /// own timeouts bound each step); its late answer goes nowhere.
@@ -234,7 +234,7 @@ fn prefs_writer(store: Store<Prefs>, pending: Arc<AtomicUsize>) -> Sender<()> {
 /// At exit (and in tests): let the prefs writer take every change waiting (at most `limit`), then
 /// write what is unwritten onto the file as it is now, on a thread of its own, waited for at most
 /// `limit` too: a prefs file on a share that stopped answering never holds the window's thread
-/// for good (VibePing PING-8, review X15CON-4). When either wait gives up, the store is stopped
+/// for good. When either wait gives up, the store is stopped
 /// (`Store::stop`): after this returns, the only write that can still land is one already inside
 /// `write_atomic` at that moment (whole or not at all; the folder made if missing, so a caller
 /// that removes the folder waits for it first with `Store::settle`). Every later flush writes
@@ -587,7 +587,7 @@ impl App {
         let installed = true;
         std::thread::spawn(move || {
             let local = inspect(&installed);
-            // The exe updated or replaced under this one while it ran: nothing to compare (FED3).
+            // The exe updated or replaced under this one while it ran: nothing to compare.
             let rows = if local.replaced {
                 crate::check::replaced_rows(&release, &local)
             } else {

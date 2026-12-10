@@ -78,8 +78,8 @@ pub enum Event {
     /// A file that went bad while the window was open was kept aside and replaced.
     KeptAside,
     /// A read-only file planted at history.json's lock name keeps the changes from being written
-    /// (they wait in memory): told once, again only after a write went through (window round 1,
-    /// the family check; `Store::take_not_ours`).
+    /// (they wait in memory): told once, again only after a write went through
+    /// (the family check; `Store::take_not_ours`).
     NotOurs,
 }
 

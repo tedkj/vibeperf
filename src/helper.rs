@@ -5,7 +5,7 @@
 //! The app makes a named pipe with a random name and a DACL for the current user only (plus
 //! elevated Administrators: an over-the-shoulder admin's helper runs as that admin), and takes
 //! as its client only the process it launched, running this very exe. The helper works only for
-//! its own app (SOL-PERF-1): it opens the pipe at identification level (`SECURITY_SQOS_PRESENT |
+//! its own app: it opens the pipe at identification level (`SECURITY_SQOS_PRESENT |
 //! SECURITY_IDENTIFICATION`: the server cannot act as it) and serves only if the pipe's server
 //! is the parent named on its command line and runs this very exe (`QueryFullProcessImageNameW`,
 //! compared by file identity, `FILE_ID_INFO`, never by path). The app checks the helper the same
@@ -265,14 +265,14 @@ pub fn run(id: &str, pid: u32) -> i32 {
 }
 
 /// `run` with this exe's path and the firewall given: the tests' seam. The helper works only
-/// for its own app (SOL-PERF-1): the pipe's server must be the parent named on the command line
+/// for its own app: the pipe's server must be the parent named on the command line
 /// and run this very exe, compared by file identity; otherwise no firewall call is made.
 fn run_with(id: &str, pid: u32, exe: &Path, fw: &dyn Firewall, life: Duration) -> i32 {
     if id.len() != 32 || !id.chars().all(|c| c.is_ascii_hexdigit()) {
         return 2;
     }
     // The parent first, then its pipe: the PID cannot be reused while this handle is held, and
-    // the pipe's server PID is the PID of the process that made the pipe (RP-2).
+    // the pipe's server PID is the PID of the process that made the pipe.
     let parent = match open_parent(pid) {
         Ok(p) => p,
         Err(code) => return code,

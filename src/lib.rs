@@ -142,7 +142,7 @@ impl Prefs {
     }
 }
 
-/// What a start was asked for (SPEC section 5).
+/// What a start was asked for.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Start {
     /// No arguments: the window.
@@ -188,7 +188,7 @@ fn taken(raw: &[std::ffi::OsString]) -> Option<Start> {
             Some(Start::Firewall { id: id.to_string(), pid })
         }
         // The `-` check runs on the host parse_target keeps (after its trims and brackets), so
-        // `" --server"`, `"\"--x\""` and `[-x]` are refused like `--server` (RA-3), and none
+        // `" --server"`, `"\"--x\""` and `[-x]` are refused like `--server`, and none
         // has a dropped file's shape, so `command_line` refuses them too (exit 2).
         [host] if netinfo::parse_target(host).is_ok_and(|t| !t.host.starts_with('-')) => Some(Start::Host(host.to_string())),
         _ => None,

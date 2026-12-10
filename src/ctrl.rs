@@ -30,7 +30,7 @@ pub struct Ctrl {
 const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The control connection as one message reads it: one deadline for the whole message, and
-/// the stop looked at between reads (IN-VibePerf-1), so a peer that sends a byte now and then
+/// the stop looked at between reads, so a peer that sends a byte now and then
 /// holds nothing past either.
 struct Logged<'a> {
     s: &'a mut TcpStream,
@@ -50,7 +50,7 @@ impl Read for Logged<'_> {
             if sock::wait_readable(&*self.s, left.min(sock::SLICE))? {
                 // Urgent (out-of-band) data counts as readable too, with nothing to read: the
                 // read waits at most a slice and never past the deadline, then the stop and the
-                // deadline are looked at again (RIN1-12).
+                // deadline are looked at again.
                 let left = self.until.saturating_duration_since(Instant::now());
                 let _ = self.s.set_read_timeout(Some(left.min(sock::SLICE).max(Duration::from_millis(1))));
                 match self.s.read(buf) {

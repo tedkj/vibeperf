@@ -5,7 +5,7 @@ use slint::ComponentHandle;
 
 /// The real release-list fetcher (WinHTTP), the exe's alone: it is in no test build, not the
 /// lib's, not the integration tests', not this exe's own unit tests', so no test can go online
-/// (review RAB-2; tests/pe.rs checks this line).
+/// (tests/pe.rs checks this line).
 #[cfg(not(test))]
 mod net;
 
@@ -19,7 +19,7 @@ fn hwnd_of(w: &slint::winit_030::winit::window::Window) -> Option<isize> {
 }
 
 fn main() -> Result<(), slint::PlatformError> {
-    // LINK-1, first of all: every DLL loaded from here on comes from System32, never from the
+    // First of all: every DLL loaded from here on comes from System32, never from the
     // exe's own folder (the elevated firewall helper is this exe). The static imports are
     // covered by the link flag /DEPENDENTLOADFLAG:0x800 (build.rs).
     // SAFETY: a process-wide setting with a valid flag; nothing has been loaded by name yet.
@@ -28,7 +28,7 @@ fn main() -> Result<(), slint::PlatformError> {
         SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);
     }
     // No Windows "No Disk" box: a file call on an empty card reader or drive gets its error back
-    // instead of a modal box (review fix-popup, RX1). tests/pe.rs checks this block comes next.
+    // instead of a modal box. tests/pe.rs checks this block comes next.
     // SAFETY: a process-wide setting with a valid flag, the bits already set kept.
     unsafe {
         use windows_sys::Win32::System::Diagnostics::Debug::{GetErrorMode, SEM_FAILCRITICALERRORS, SetErrorMode};
@@ -70,7 +70,7 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     }
     // The probe hands back the value it was asked about, and `main` goes on with that one only: the
-    // old binding is gone (`dev_probe`, review RRF-2).
+    // old binding is gone (`dev_probe`).
     #[cfg(feature = "dev-hooks")]
     let paths = dev_probe(paths);
     let prefs = vibeperf::prefs::Store::new(paths.config.join("prefs.json"));
@@ -91,7 +91,7 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     // The window opens at its preferred size; on a small or highly scaled screen that runs past
     // the taskbar, so the first window event once it is on screen fits it into the monitor's work
-    // area (X15A11Y-3), once (a minimized start waits for the restore, X15RFTP-4).
+    // area, once (a minimized start waits for the restore).
     let fitted = std::cell::Cell::new(false);
     {
         use slint::winit_030::{EventResult, WinitWindowAccessor};
@@ -107,7 +107,7 @@ fn main() -> Result<(), slint::PlatformError> {
     ran
 }
 
-/// Live checks only (review RRE-5, RRF-2): with VIBEPERF_DEV_PROBE set, `main` writes the
+/// Live checks only: with VIBEPERF_DEV_PROBE set, `main` writes the
 /// app's data folders, one a line on stdout, and ends (exit 0) right after the dev home, before
 /// any of them is used and before any window. Else it hands back the value it was given,
 /// unchanged, and `main` goes on with it (`let paths = dev_probe(paths);`), so the folders the

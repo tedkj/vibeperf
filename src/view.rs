@@ -121,7 +121,7 @@ fn loss_tile(dirs: &[DirResult]) -> Tile {
         return tile("LOSS", DASH, "the receiver's count is unknown");
     }
     // Peer-reported counts (up to u64::MAX each, one direction each in a bidirectional test):
-    // they saturate, never wrap or panic (RIN1-9).
+    // they saturate, never wrap or panic.
     let (lost, total): (u64, u64) = known.iter().fold((0, 0), |(l, t), d| (l.saturating_add(d.udp_lost.unwrap_or(0)), t.saturating_add(d.udp_total.unwrap_or(0))));
     let p = if total > 0 { lost as f64 * 100.0 / total as f64 } else { 0.0 };
     let mut t = tile("LOSS", run::percent_text(p), format!("{} of {}", thousands(lost), thousands(total)));

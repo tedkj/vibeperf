@@ -4,7 +4,7 @@
 // firewall and every listening socket stay in the window).
 
 fn main() {
-    // DLL hardening, first of all, as in the window's exe (LINK-1): every DLL loaded from here on
+    // DLL hardening, first of all, as in the window's exe: every DLL loaded from here on
     // comes from System32, never from the exe's own folder. The static imports are covered by the
     // link flag /DEPENDENTLOADFLAG:0x800 (build.rs). tests/pe.rs checks this block comes first.
     // SAFETY: a process-wide setting with a valid flag; nothing has been loaded by name yet.

@@ -7,7 +7,7 @@
 //! result (`run::one_line`, `run::text_block`) and the window's link facts (`netinfo`).
 //!
 //! `serve` is the window's Start server made a bounded job (the owner's parity direction,
-//! 2026-11-25; LOOSEN Q1): the engine's own server (`server::start`, bound where the window binds
+//! 2026-11-25): the engine's own server (`server::start`, bound where the window binds
 //! it, `controller::SERVER_BIND`, or 127.0.0.1 with `--loopback`), always ended by `--for`, and
 //! only where Windows Firewall would ask nothing for this exe (`controller::system_fw_check`, read
 //! before anything listens: firewall off, or an allow rule for VibePerf-cli.exe already covering
@@ -15,7 +15,7 @@
 //! never causes Windows' "allow access?" prompt (tests/pe.rs pins that the helper is never named).
 //! The other end of a test is VibePerf on the other machine, or any iperf3 server or client.
 //!
-//! A test floods a link, so it goes only to this PC's own network (F14): an address on the subnet
+//! A test floods a link, so it goes only to this PC's own network: an address on the subnet
 //! of an adapter that is up and is not a VPN, tunnel, PPP or mobile adapter, reached on that
 //! adapter directly; loopback and this PC's own addresses too. Anything else (a public address, a
 //! private range behind a VPN or a router, CGNAT, link-local) needs `--outside`. A name is looked
@@ -29,7 +29,7 @@
 //! `history` reads the window's saved tests (a loader of its own, capped; the window's store is
 //! never used here); `run --keep` adds a finished test to them and `label` names one, as the window
 //! does (`history::add`, `history::set_label`), under the lock the window's history store takes
-//! for its own writes (`store_lock`, F17).
+//! for its own writes (`store_lock`).
 //!
 //! The family's shared plumbing does the rest (`cli_core`: the command table below is what the
 //! parser takes and what `help` says, the envelope, `--out` checked before any work, the panic
@@ -98,7 +98,7 @@ const HISTORY_DEFAULT: u64 = 20;
 const HISTORY_MAX: u64 = crate::history::MAX_RUNS as u64;
 /// `--host`'s text at most.
 const FILTER_CAP: usize = 253;
-/// Live runs at most: one (F24: an app probing a network). A foreground run takes the slot too, and
+/// Live runs at most: one (an app probing a network). A foreground run takes the slot too, and
 /// so does a serve.
 const RUN_CAP: usize = 1;
 /// `serve --for`: the default (the window's server runs until Stop; here there is always an end).
@@ -1057,7 +1057,7 @@ fn body(call: &Call, svc: &Services) -> Outcome<J> {
 //
 // Output files (`--out`, `start --out`) are core's: checked before the command runs, written with
 // the guard's writers. VibePerf judges only the files it reads (`status <file>`, a recorded place,
-// the window's history: `check`, the path rule's text test, F13) and the run file's place as a
+// the window's history: `check`, the path rule's text test) and the run file's place as a
 // background copy takes it (`run_file_place`). It remembers no places, so a share path passes only
 // on a server with a drive letter mapped to it.
 
@@ -1260,7 +1260,7 @@ fn subnet_text(a: IpAddr, prefix: u8) -> String {
 }
 
 /// A global IPv6 address (not link-local, not unique-local, not special): personal data beside
-/// the point (F10), withheld without --private.
+/// the point, withheld without --private.
 fn global_v6(ip: IpAddr) -> bool {
     match canonical(ip) {
         IpAddr::V6(a) => !a.is_loopback() && !a.is_unspecified() && !a.is_multicast() && (a.segments()[0] & 0xFE00) != 0xFC00 && outside_range(IpAddr::V6(a)).is_none(),
@@ -1281,7 +1281,7 @@ fn eui64(a: &Ipv6Addr) -> bool {
     o[11] == 0xFF && o[12] == 0xFE
 }
 
-/// Whether an IPv6 address is personal data beside the point (F10): global (this network's prefix
+/// Whether an IPv6 address is personal data beside the point: global (this network's prefix
 /// from its provider, 6to4 and Teredo carrying the site's public IPv4 address included) or built
 /// from a hardware address (EUI-64: a router's link-local address often is).
 fn private6(a: &Ipv6Addr) -> bool {
@@ -1332,7 +1332,7 @@ fn masked_ok(s: &str) -> bool {
     groups.len() == 8 && s.contains('x') && groups.iter().all(|g| *g == "x" || *g == "xxxx" || hex(g) || (g.len() == 4 && g.ends_with("xx") && hex(&g[..2])))
 }
 
-/// The `withheld` words of a result that may hold IPv6 addresses (F10).
+/// The `withheld` words of a result that may hold IPv6 addresses.
 const WITHHELD_V6: &[&str] = &["global_ipv6", "hardware_address"];
 
 /// Where an address is, for a test.
@@ -1373,7 +1373,7 @@ impl Class {
     }
 }
 
-/// Where `ip` is (F14): this computer, its own network (on the subnet of an adapter that counts,
+/// Where `ip` is: this computer, its own network (on the subnet of an adapter that counts,
 /// `Adapter::not_own`, and reached directly by Windows' route on any adapter that counts whose
 /// subnet holds it: a docked laptop on Ethernet and Wi-Fi of one LAN), or outside, with why.
 /// `scope`: an IPv6 address's zone (its interface index; 0 for none): a link-local address is this
@@ -1743,7 +1743,7 @@ const PEER_MBPS_PER_STREAM: f64 = crate::MAX_BITRATE as f64 / 1e6;
 /// The fields of a direction a claim of the other end may be rejected from.
 const REJECT_FIELDS: &[&str] = &["received_bytes", "sent_bytes", "peer_retransmits", "udp.lost", "udp.out_of_order", "udp.jitter_ms"];
 
-/// A direction's numbers with what the other end claims held to what can be (PERF-N-3): the
+/// A direction's numbers with what the other end claims held to what can be: the
 /// server's count of what it received cannot exceed what this computer sent, and the sender's
 /// count cannot fall short of what this computer received; the other end's seconds must be close
 /// to this side's own (3 s and a tenth); its rate is at most the window's ceiling per stream; lost
@@ -2281,7 +2281,7 @@ fn id_ok(s: &str) -> bool {
 
 /// One change of the window's history (`local_data\history.json`), as the window's history store
 /// makes it (read the newest file, change it, write it whole) but through the family's journal
-/// lock (`store_lock::update_locked`, F17): the window's store takes the same lock for each of its
+/// lock (`store_lock::update_locked`): the window's store takes the same lock for each of its
 /// writes (`Store::locked`), so neither drops the other's change. A damaged or oversized history is
 /// never written (the window keeps it aside itself); held for 5 s it is busy; nothing is written
 /// in either case.
@@ -2360,7 +2360,7 @@ fn serve_args(p: &core::Parsed) -> ServeArgs {
 }
 
 /// Where a serve listens and why Windows Firewall needs to ask nothing, judged before anything
-/// listens (F8 KEEP: no command raises a Windows dialog): 127.0.0.1 with --loopback; else the
+/// listens (no command raises a Windows dialog): 127.0.0.1 with --loopback; else the
 /// window's own address (`controller::SERVER_BIND`) when the window's own check for THIS exe
 /// (`controller::system_fw_check`) says the firewall is off on the active networks, or an allow
 /// rule for VibePerf-cli.exe already covers TCP and UDP on the port and no block rule names it:
@@ -3215,7 +3215,7 @@ fn not_run_file(p: &Path) -> Failure {
 }
 
 /// A run whose copy is gone (killed, or ended by a crash the panic hook could not mark), settled
-/// (F22, `cli_runs::settle`: only once no copy holds the run's lock): its file rewritten from its
+/// (`cli_runs::settle`: only once no copy holds the run's lock): its file rewritten from its
 /// own typed fields with state failed and error io `ended_unfinished`. None when it could not be.
 fn settle_dead(cfg: &cli_runs::Config, host: &RunHost, id: &str) -> Option<cli_runs::Settle> {
     let rewrite = |rf: &cli_runs::RunFile| -> cli_runs::Settled {
@@ -3344,7 +3344,7 @@ fn runs(limit: usize, svc: &Services) -> Result<J, Failure> {
         1 => ", 1 file skipped (not a VibePerf run file)".to_string(),
         k => format!(", {k} files skipped (not VibePerf run files)"),
     };
-    // Files skipped are no runs: counted on their own (PERF-N-8).
+    // Files skipped are no runs: counted on their own.
     let total = listing.total.saturating_sub(listing.skipped);
     let summary = match (total, listing.rows.len(), listing.skipped) {
         (0, _, 0) => "There are no runs.".to_string(),
@@ -3455,7 +3455,7 @@ fn history(p: &core::Parsed, svc: &Services) -> Result<J, Failure> {
         .enumerate()
         .filter_map(|(i, e)| {
             // An entry is a test only with a host or an address and an outcome the window writes
-            // (serde's defaults make `{}` read as an empty one: PERF-N-6).
+            // (serde's defaults make `{}` read as an empty one).
             let rec = serde_json::from_value::<RunRecord>(e).ok().filter(|r| !r.served && r.settings.streams >= 1 && (!cut(&r.host, FILTER_CAP).is_empty() || !cut(&r.addr, 80).is_empty()) && KIND_VALUES.contains(&r.outcome.kind.as_str()));
             let Some(rec) = rec else {
                 return filter.is_none().then(|| obj! { "usable" => false, "index" => i });

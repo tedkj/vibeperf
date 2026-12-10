@@ -211,7 +211,7 @@ impl Pinger for IcmpPinger {
                 // SAFETY: as above; the source is "any".
                 let n = unsafe { Icmp6SendEcho2(self.handle, std::ptr::null_mut(), None, std::ptr::null(), &src, &dst, data, 32, std::ptr::null(), buf, size, TIMEOUT_MS) };
                 // The synchronous form hands the reply back already parsed: nothing parses it
-                // again (`Icmp6ParseReplies` is for the event/APC form only; FA3).
+                // again (`Icmp6ParseReplies` is for the event/APC form only).
                 // SAFETY: zeroed, aligned, at least one ICMPV6_ECHO_REPLY_LH long.
                 let r = unsafe { &*(buf as *const ICMPV6_ECHO_REPLY_LH) };
                 n > 0 && r.Status == IP_SUCCESS

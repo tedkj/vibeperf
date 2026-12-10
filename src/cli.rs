@@ -818,11 +818,16 @@ pub fn folders() -> Home {
 
 /// A portable copy that never saved anything has no VibePerf-data yet, and the shared folder
 /// checks make only the folders below it: made right before the first write into it. A failure
-/// (a read-only stick) shows as that write's own refusal next.
-fn make_data_root(svc: &Services) {
+/// (a read-only stick) shows as that write's own refusal next. A link at that name is refused
+/// here: the shared checks would go through it.
+fn make_data_root(svc: &Services) -> Result<(), Failure> {
     if let Some(d) = &svc.portable {
         let _ = crate::portable::make_data_root(d);
+        if crate::portable::data_root_is_link(d) {
+            return Err(Failure::refused("VibePerf-data beside the exe leads elsewhere through a link, which the command line never follows, so nothing was done.", "link").with_path(&d.join(crate::portable::DATA)));
+        }
     }
+    Ok(())
 }
 
 /// What the shared run machinery needs from VibePerf: its error type, its path rule and reader,
@@ -2257,7 +2262,7 @@ fn test_run(a: &TestArgs, c: &Chosen, svc: &Services, live: Option<&Live>) -> (R
 /// it, so no background run starts beside it, and no second test), the runs folder held as itself
 /// meanwhile (a link at it or at the data folder refused). The module's refusal in Perf's words.
 fn foreground_slot(svc: &Services) -> Result<cli_runs::Foreground, Failure> {
-    make_data_root(svc);
+    make_data_root(svc)?;
     cli_runs::foreground_slot(&svc.runs_config()).map_err(|r| {
         let said = match (r.code, r.state.as_deref()) {
             ("busy", Some("cap")) => Some("A test is going on already; one goes at a time."),
@@ -2325,7 +2330,7 @@ fn id_ok(s: &str) -> bool {
 /// in either case.
 fn change_history<R>(svc: &Services, change: impl FnOnce(&mut crate::history::History) -> Result<R, Failure>) -> Result<R, Failure> {
     use crate::store_lock::Refused;
-    make_data_root(svc);
+    make_data_root(svc)?;
     let path = svc.paths.local_data.join("history.json");
     crate::store_lock::update_locked::<crate::history::History, R, Failure>(&path, crate::store_lock::COMPANION_WAIT, HISTORY_CAP, change).map_err(|e| match e {
         Refused::Declined(f) => f,
@@ -2694,7 +2699,7 @@ fn start_serve(call: &Call, svc: &Services) -> Result<J, Failure> {
     let a = serve_args(parsed);
     let (bind, firewall) = serve_place(&a, svc)?;
     let cfg = svc.runs_config();
-    make_data_root(svc);
+    make_data_root(svc)?;
     let host = RunHost { svc };
     let now = (svc.now_ms)();
     let (from, to) = (svc.iso(now), svc.iso(now.saturating_add(a.for_ms as i64)));
@@ -2834,7 +2839,7 @@ fn start_run(call: &Call, svc: &Services) -> Result<J, Failure> {
     let a = work_out(parsed, "start")?;
     let c = target_of(&a, None, svc)?;
     let cfg = svc.runs_config();
-    make_data_root(svc);
+    make_data_root(svc)?;
     let host = RunHost { svc };
     let now = (svc.now_ms)();
     let (from, to) = (svc.iso(now), svc.iso(now.saturating_add(i64::from(a.seconds) * 1000)));

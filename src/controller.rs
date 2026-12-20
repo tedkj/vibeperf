@@ -35,6 +35,8 @@ use std::time::{Duration, Instant};
 
 /// Where the server listens: every address, IPv6 and IPv4.
 pub const SERVER_BIND: IpAddr = IpAddr::V6(Ipv6Addr::UNSPECIFIED);
+/// Where the server listens on a network no VibePerf rule covers (not Private): this PC only.
+pub const PC_ONLY: IpAddr = IpAddr::V4(std::net::Ipv4Addr::LOCALHOST);
 /// How often the window looks at what runs.
 pub const POLL_MS: u64 = 250;
 
@@ -1349,8 +1351,10 @@ impl App {
             }
             Ok(_) if c.allowed && c.blocks.is_empty() => return self.launch_server(port, ("An allow rule for VibePerf is already in place.".into(), 0)),
             // VibePerf's rule applies on Private networks only: on any other it would let no one
-            // in, so Windows is not asked, and the note says how to share.
-            Ok(st) if st.active & firewall::PRIVATE == 0 => return self.launch_server(port, (not_private_note(st), 2)),
+            // in, so Windows is not asked, and the note says how to share. The server listens on
+            // this PC only there: listening on every address with no rule for the network would
+            // make Windows show its own allow prompt, and leave block rules if it is dismissed.
+            Ok(st) if st.active & firewall::PRIVATE == 0 => return self.launch_server_at(PC_ONLY, port, (not_private_note(st), 2)),
             _ => {}
         }
         let profiles = c.status.as_ref().map(|s| s.profiles.clone()).unwrap_or_default();
@@ -1391,7 +1395,11 @@ impl App {
     }
 
     fn launch_server(&self, port: u16, note: (String, i32)) {
-        let srv = (self.svc.start_server)(server::Opts { bind: self.svc.bind, port, record: None });
+        self.launch_server_at(self.svc.bind, port, note)
+    }
+
+    fn launch_server_at(&self, bind: IpAddr, port: u16, note: (String, i32)) {
+        let srv = (self.svc.start_server)(server::Opts { bind, port, record: None });
         {
             let mut st = self.st.borrow_mut();
             st.server = Some(srv);

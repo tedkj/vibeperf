@@ -464,6 +464,7 @@ impl Serve {
                 return Err(End::Failed("the server was stopped".into()));
             }
             if !self.meter.poll() {
+                self.meter.finish();
                 let _ = ctrl.send_state(State::ServerTerminate);
                 return Err(End::Failed(format!("this computer slept or stalled for {:.0} s during the test", self.meter.stalled.unwrap_or(0.0))));
             }

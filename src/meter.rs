@@ -297,7 +297,9 @@ impl Meter {
             self.finishing = true;
             self.record(t, dt);
         }
-        self.end_t = Some(t);
+        // After a stall or a sleep the counter saw, the test ends at its last good interval:
+        // the time since then is the sleep, not the test.
+        self.end_t = Some(if self.stalled.is_some() { self.last_t } else { t });
     }
 
     /// Stop every stream's thread and wait for them (each looks at its flag at least every

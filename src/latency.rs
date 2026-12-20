@@ -89,18 +89,32 @@ impl Pings {
     pub fn lost(&self) -> usize {
         self.sent.saturating_sub(self.rtts.len())
     }
+}
 
-    /// The round trips under load, each ping with no reply counted as the full timeout: when
-    /// the queue grows past a second only the early, quick pings come back, and their median
-    /// alone would grade the worst bloat as none. Empty when no ping was answered (unknown).
-    pub fn loaded_us(&self) -> Vec<u32> {
-        if self.rtts.is_empty() {
-            return Vec::new();
-        }
-        let mut v = self.rtts.clone();
-        v.extend(std::iter::repeat_n(TIMEOUT_MS * 1000, self.lost()));
-        v
+/// The grade in place of a letter when too many pings went unanswered under load.
+pub const NOT_GRADED: &str = "not graded";
+/// How many percentage points more of the pings may be lost under load than idle before no
+/// letter is given.
+pub const LOST_GAP_POINTS: u128 = 20;
+
+/// Why no letter is given ("60 % of pings were lost under load"), or None when one is: the
+/// share of pings lost under load is more than 20 percentage points above the share lost idle.
+/// Then the queue drowned the pings, and the few answered ones would grade it as no bloat. A
+/// target that drops as many idle (a rate-limited gateway) is graded on what it answered.
+pub fn not_graded_why(idle_sent: usize, idle_lost: usize, loaded_sent: usize, loaded_lost: usize) -> Option<String> {
+    if loaded_sent == 0 {
+        return None;
     }
+    let (is, il) = (idle_sent as u128, idle_lost.min(idle_sent) as u128);
+    let (ls, ll) = (loaded_sent as u128, loaded_lost.min(loaded_sent) as u128);
+    // ll / ls - il / is > 20 / 100, in whole numbers (no rounding at the edge); saturating, as
+    // a saved file's counts can be anything.
+    let over = if is == 0 {
+        ll.saturating_mul(100) > LOST_GAP_POINTS.saturating_mul(ls)
+    } else {
+        ll.saturating_mul(100).saturating_mul(is) > il.saturating_mul(100).saturating_add(LOST_GAP_POINTS.saturating_mul(is)).saturating_mul(ls)
+    };
+    over.then(|| format!("{:.0} % of pings were lost under load", ll as f64 * 100.0 / ls as f64))
 }
 
 /// The target from the idle phase: the peer when it answered enough, else the gateway when it
@@ -131,12 +145,11 @@ pub struct Summary {
 
 impl Summary {
     pub fn build(target: Option<Target>, idle: &Pings, loaded: &Pings) -> Summary {
-        let under_load = loaded.loaded_us();
         Summary {
             target,
             idle_ms: median_us(&idle.rtts).map(|v| v / 1000.0),
-            loaded_ms: median_us(&under_load).map(|v| v / 1000.0),
-            loaded_p95_ms: p95_us(&under_load).map(|v| v / 1000.0),
+            loaded_ms: median_us(&loaded.rtts).map(|v| v / 1000.0),
+            loaded_p95_ms: p95_us(&loaded.rtts).map(|v| v / 1000.0),
             idle_sent: idle.sent,
             idle_lost: idle.lost(),
             loaded_sent: loaded.sent,
@@ -149,8 +162,14 @@ impl Summary {
         Some(self.loaded_ms? - self.idle_ms?)
     }
 
+    /// The letter, or NOT_GRADED when too many pings were lost under load (`not_graded_why`).
     pub fn grade(&self) -> Option<&'static str> {
-        self.added_ms().map(grade)
+        let added = self.added_ms()?;
+        Some(if self.not_graded_why().is_some() { NOT_GRADED } else { grade(added) })
+    }
+
+    pub fn not_graded_why(&self) -> Option<String> {
+        not_graded_why(self.idle_sent, self.idle_lost, self.loaded_sent, self.loaded_lost)
     }
 }
 

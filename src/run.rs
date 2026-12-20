@@ -383,7 +383,7 @@ pub fn one_line(r: &RunRecord) -> String {
         parts.push(format!("{n} segments retransmitted ({})", r.peer_word()));
     }
     match r.latency.as_ref().map(|l| (l, l.added_ms().zip(l.grade()))) {
-        Some((_, Some((a, g)))) => parts.push(format!("{} under load ({g})", added_text(a))),
+        Some((l, Some((a, g)))) => parts.push(format!("{} under load ({})", added_text(a), grade_words(l, g))),
         // Idle answered and nothing under load did: the worst case, said as latency_text does.
         Some((l, None)) if l.target.is_some() && l.idle_ms.is_some() && l.loaded_ms.is_none() && l.loaded_sent > 0 => parts.push("no reply under load".into()),
         _ => parts.push("latency not measured".into()),
@@ -484,10 +484,18 @@ pub fn latency_text(l: Option<&latency::Summary>) -> String {
     match (l.idle_ms, l.loaded_ms, l.added_ms(), l.grade()) {
         (Some(i), Some(lo), Some(a), Some(g)) => {
             let p95 = l.loaded_p95_ms.map(|p| format!(" (95th {})", ms_text(p))).unwrap_or_default();
-            format!("idle {}, loaded {}{p95} {to}: {} ({g})", ms_text(i), ms_text(lo), added_text(a))
+            format!("idle {}, loaded {}{p95} {to}: {} ({})", ms_text(i), ms_text(lo), added_text(a), grade_words(l, g))
         }
         (Some(i), None, _, _) => format!("idle {} {to}; no reply under load ({} of {} lost)", ms_text(i), l.loaded_lost, l.loaded_sent),
         _ => format!("not measured {to}"),
+    }
+}
+
+/// The grade as the one line and the text block say it: the letter, or "not graded" and why.
+fn grade_words(l: &latency::Summary, g: &str) -> String {
+    match l.not_graded_why() {
+        Some(why) => format!("{g}: {why}"),
+        None => g.to_string(),
     }
 }
 

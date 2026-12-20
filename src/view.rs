@@ -163,11 +163,22 @@ fn latency_tiles(l: Option<&latency::Summary>) -> (Tile, Tile) {
     let mut lt = tile("LATENCY", format!("{} \u{2192} {}", run::ms_text(idle), run::ms_text(loaded)), sub);
     lt.tip = "Median round trip idle, then under load (a ping every 100 ms during the test).".into();
     let added = loaded - idle;
+    if let Some(why) = l.not_graded_why() {
+        return (lt, not_graded_tile(why));
+    }
     let g = latency::grade(added);
     let mut gt = tile("GRADE", g, format!("{} under load", run::added_text(added)));
     gt.state = grade_state(g);
     gt.tip = "Bufferbloat grade on the latency the load added (Waveform's bands): A+ under 5 ms, A under 30, B under 60, C under 200, D under 400.".into();
     (lt, gt)
+}
+
+/// GRADE with no letter: the pings answered under load were too few to say what the load did.
+fn not_graded_tile(why: String) -> Tile {
+    let mut t = tile("GRADE", latency::NOT_GRADED, why.clone());
+    t.state = 3;
+    t.tip = format!("No grade: {why}, more than 20 points above the share lost idle, so the pings that came back do not show what the load did.");
+    t
 }
 
 fn link_tile(link: &str) -> Tile {
@@ -230,7 +241,7 @@ fn live_latency(idle: &Pings, loaded: &Pings, target: Option<&latency::Target>, 
         return tile("LATENCY", DASH, if idle.sent > 0 { "not measured: no ping answered" } else { "not measured" });
     }
     let i = latency::median_us(&idle.rtts).map(|v| v / 1000.0);
-    let lo = latency::median_us(&loaded.loaded_us()).map(|v| v / 1000.0);
+    let lo = latency::median_us(&loaded.rtts).map(|v| v / 1000.0);
     match (i, lo) {
         (Some(i), Some(lo)) => tile("LATENCY", format!("{} \u{2192} {}", run::ms_text(i), run::ms_text(lo)), "idle \u{2192} loaded so far"),
         (Some(i), None) => tile("LATENCY", run::ms_text(i), "idle"),
@@ -240,9 +251,15 @@ fn live_latency(idle: &Pings, loaded: &Pings, target: Option<&latency::Target>, 
 
 /// The grade so far: only after a second of pings under load (ten), never from one or two.
 fn live_grade(idle: &Pings, loaded: &Pings) -> Tile {
-    let under_load = loaded.loaded_us();
-    match (latency::median_us(&idle.rtts), latency::median_us(&under_load)) {
-        (Some(i), Some(lo)) if under_load.len() >= 10 => {
+    if !idle.rtts.is_empty()
+        && !loaded.rtts.is_empty()
+        && loaded.sent >= 10
+        && let Some(why) = latency::not_graded_why(idle.sent, idle.lost(), loaded.sent, loaded.lost())
+    {
+        return not_graded_tile(why);
+    }
+    match (latency::median_us(&idle.rtts), latency::median_us(&loaded.rtts)) {
+        (Some(i), Some(lo)) if loaded.rtts.len() >= 10 => {
             let added = (lo - i) / 1000.0;
             let g = latency::grade(added);
             let mut t = tile("GRADE", g, format!("{} so far", run::added_text(added)));

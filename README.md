@@ -34,12 +34,13 @@ Slint interface, with no browser engine inside.
   `%LOCALAPPDATA%\com.tedkj.vibeperf`. Run from a USB stick (or with a file named `portable` next
   to the exe) it keeps them in `VibePerf-data` beside the exe instead, and writes nothing to the
   PC's profile or registry. A copy on the drive that holds Windows or your AppData folder is never
-  taken for a stick: only a file named `portable` makes it portable. What stays on the PC: the firewall rules the server asks for, while it
-  runs (a rule left by a crash is cleared the next time VibePerf runs on that PC, so one left on a
-  PC the stick never comes back to stays there), any block rules you choose to remove, and what
-  Windows records of every program run (Prefetch, recent-programs lists). On a stick that cannot
-  be written, the settings and tests it finds there are used and new ones last until VibePerf
-  closes.
+  taken for a stick: only a file named `portable` makes it portable. What stays on the PC: the
+  firewall rules the server asks for, while it runs (a rule left by a crash is cleared the next
+  time VibePerf starts its server on that PC, or when you press Remove in server mode, one Windows
+  prompt; just running VibePerf does not clear it, so one left on a PC the stick never comes back
+  to stays there), any block rules you choose to remove, and what Windows records of every program
+  run (Prefetch, recent-programs lists). On a stick that cannot be written, the settings and tests
+  it finds there are used and new ones last until VibePerf closes.
 
 ## What it connects to
 

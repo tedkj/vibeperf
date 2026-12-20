@@ -129,9 +129,12 @@ impl DirResult {
         (sent > 0).then(|| self.retrans_bytes.map(|r| r as f64 * 100.0 / sent as f64)).flatten()
     }
 
+    /// Lost datagrams as a share of those sent; unknown when either count is (an upload's lost
+    /// count comes only from the peer's results, which a stopped or failed test does not have).
     pub fn loss_percent(&self) -> Option<f64> {
         let total = self.udp_total?;
-        (total > 0).then(|| self.udp_lost.unwrap_or(0) as f64 * 100.0 / total as f64)
+        let lost = self.udp_lost?;
+        (total > 0).then(|| lost as f64 * 100.0 / total as f64)
     }
 
     pub fn word(&self) -> &'static str {

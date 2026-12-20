@@ -2446,8 +2446,10 @@ impl ServedRow {
             peer: r.host.parse::<IpAddr>().map(|ip| ip.to_string()).unwrap_or_default(),
             proto: if r.settings.is_udp() { "udp" } else { "tcp" },
             direction: DIRECTION_VALUES.iter().copied().find(|d| *d == r.settings.direction).unwrap_or("normal"),
-            streams: r.settings.streams.clamp(1, crate::MAX_STREAMS),
-            seconds: r.settings.seconds.min(crate::MAX_SECONDS),
+            // The server's own limits (an iperf3 client may ask for more than the window
+            // offers), so the row says what the window's server log says.
+            streams: r.settings.streams.clamp(1, crate::proto::MAX_STREAMS),
+            seconds: r.settings.seconds.min(crate::proto::MAX_TIME),
             kind: KIND_VALUES.iter().copied().find(|k| *k == r.outcome.kind).unwrap_or("failed"),
         }
     }
@@ -2466,8 +2468,8 @@ impl ServedRow {
             peer: peer.to_string(),
             proto: word_of(v, "proto", PROTO_VALUES)?,
             direction: word_of(v, "direction", DIRECTION_VALUES)?,
-            streams: u32_of(v, "streams").filter(|s| (1..=crate::MAX_STREAMS).contains(s))?,
-            seconds: u32_of(v, "seconds").filter(|s| *s <= crate::MAX_SECONDS)?,
+            streams: u32_of(v, "streams").filter(|s| (1..=crate::proto::MAX_STREAMS).contains(s))?,
+            seconds: u32_of(v, "seconds").filter(|s| *s <= crate::proto::MAX_TIME)?,
             kind: word_of(v, "kind", KIND_VALUES)?,
         })
     }

@@ -370,8 +370,10 @@ pub fn one_line(r: &RunRecord) -> String {
         }
     }
     if r.settings.is_udp() {
-        let lost: Vec<String> = r.dirs.iter().filter_map(|d| d.loss_percent().map(|p| format!("{} lost", percent_text(p)))).collect();
-        parts.extend(lost.into_iter().take(1));
+        // The worst way, as the jitter beside it and the server's log line.
+        if let Some(p) = r.dirs.iter().filter_map(DirResult::loss_percent).reduce(f64::max) {
+            parts.push(format!("{} lost", percent_text(p)));
+        }
         if let Some(j) = r.dirs.iter().filter_map(|d| d.jitter_ms).reduce(f64::max) {
             parts.push(format!("{} jitter", ms_text(j)));
         }

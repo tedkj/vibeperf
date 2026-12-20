@@ -2311,7 +2311,8 @@ fn run_now(call: &Call, svc: &Services) -> Outcome<J> {
 
 /// `--keep` once the test has ended: into the window's history (`keep`), the report says where;
 /// a test that could not be kept is `partial` with the history's refusal (its state). Nothing
-/// without --keep, or for a test the engine never ended.
+/// without --keep, or for a report with no outcome; a test the engine never ended has one (failed,
+/// `NO_END`, from `test_run`), so it is kept as failed.
 fn keep_asked(p: &core::Parsed, report: &mut Report, svc: &Services) -> Option<Failure> {
     if !p.flag("--keep") || report.outcome.is_none() {
         return None;

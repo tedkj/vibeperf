@@ -512,9 +512,10 @@ impl App {
         ui.set_portable_tip(s(match &app.svc.mode {
             Mode::Portable { .. } => format!("Settings and tests are kept in {data}. {PORTABLE_TRACE}"),
             // Read-only by a link at the data folder or right under it, though it can be written:
-            // the tip names the link instead of saying the folder cannot be written.
+            // the tip names the link instead of saying the folder cannot be written. The window
+            // still reads what it finds through the link; it only writes nothing there.
             Mode::ReadOnly { dir } => match crate::portable::data_link(dir) {
-                Some(link) => format!("{} is a link VibePerf does not use: settings and tests are kept until VibePerf closes. {PORTABLE_TRACE}", link.display()),
+                Some(link) => format!("{} is a link, so VibePerf writes nothing there: changes are kept until VibePerf closes. {PORTABLE_TRACE}", link.display()),
                 None => format!("{data} cannot be written: settings and tests are kept until VibePerf closes. {PORTABLE_TRACE}"),
             },
             Mode::Installed => String::new(),

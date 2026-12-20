@@ -115,8 +115,11 @@ pub fn not_graded_why(idle_sent: usize, idle_lost: usize, loaded_sent: usize, lo
         ll.saturating_mul(100).saturating_mul(is) > il.saturating_mul(100).saturating_add(LOST_GAP_POINTS.saturating_mul(is)).saturating_mul(ls)
     };
     // Rounded up: the share is more than 20, so the number shown must be too (41 of 200 reads
-    // 21 %, not 20 %). ll is at most ls, so this is at most 100 and cannot overflow.
-    over.then(|| format!("{} % of pings were lost under load", (ll * 100).div_ceil(ls)))
+    // 21 %, not 20 %). ll is at most ls, so this is at most 100 and cannot overflow. Only a
+    // load that lost every ping reads 100 %: with one answered, the most shown is 99 %.
+    let pct = (ll * 100).div_ceil(ls);
+    let pct = if ll < ls { pct.min(99) } else { pct };
+    over.then(|| format!("{pct} % of pings were lost under load"))
 }
 
 /// The target from the idle phase: the peer when it answered enough, else the gateway when it

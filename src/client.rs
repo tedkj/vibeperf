@@ -612,7 +612,7 @@ pub(crate) fn results_for(meter: &Meter, udp: bool, cpu0: (f64, f64, Instant)) -
             let recv_udp = udp && s.role == Role::Recv;
             proto::StreamResult {
                 id: s.id,
-                bytes: s.bytes(),
+                bytes: meter.counted_bytes(s),
                 retransmits: -1,
                 jitter: if recv_udp { s.c.jitter() } else { 0.0 },
                 errors: if recv_udp { s.c.lost.load(Ordering::Relaxed) as i64 } else { 0 },
@@ -643,7 +643,7 @@ pub(crate) fn sides(meter: &Meter) -> Vec<Side> {
         .map(|s| Side {
             id: s.id,
             send: s.role == Role::Send,
-            bytes: s.bytes(),
+            bytes: meter.counted_bytes(s),
             packets: s.c.packets.load(Ordering::Relaxed),
             lost: s.c.lost.load(Ordering::Relaxed),
             ooo: s.c.ooo.load(Ordering::Relaxed),
@@ -661,7 +661,8 @@ pub(crate) fn final_rows(meter: &Meter, proto_: Proto, secs: f64, peer: Option<&
         .iter()
         .map(|s| {
             let mut r = live_row(s, proto_);
-            r.mbps = if secs > 0.0 { s.bytes() as f64 * 8.0 / secs / 1e6 } else { 0.0 };
+            r.bytes = meter.counted_bytes(s);
+            r.mbps = if secs > 0.0 { r.bytes as f64 * 8.0 / secs / 1e6 } else { 0.0 };
             if proto_ == Proto::Udp
                 && s.role == Role::Send
                 && let Some(p) = peer.and_then(|p| p.streams.iter().find(|x| x.id == s.id))

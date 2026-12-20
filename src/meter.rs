@@ -302,6 +302,13 @@ impl Meter {
         self.end_t = Some(if self.stalled.is_some() { self.last_t } else { t });
     }
 
+    /// A stream's bytes for the test's result. After a stall the test ends at its last good
+    /// interval (`finish`), so its bytes are those counted then: what went between that and
+    /// the sleep would count into a time that leaves it out.
+    pub fn counted_bytes(&self, s: &Slot) -> u64 {
+        if self.stalled.is_some() { s.last_bytes } else { s.bytes() }
+    }
+
     /// Stop every stream's thread and wait for them (each looks at its flag at least every
     /// 100 ms; one stuck in the system is left behind after 3 s rather than freezing the test).
     pub fn stop(&mut self) {

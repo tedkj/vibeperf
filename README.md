@@ -26,8 +26,10 @@ Slint interface, with no browser engine inside.
   same program, VibePerf.exe, started again with administrator rights. The Windows prompt shows
   its publisher. Check it before you agree. It also works when a standard user types an
   administrator's name and password (or PIN) at the Windows prompt.
-- **A test it serves** lasts at most an hour, and ends when the other PC stops taking data for 120
-  seconds. A client may ask for socket buffers of up to 64 MiB each and 256 MiB for the whole test.
+- **A test it serves** lasts at most an hour, and ends when the other PC stops sending data, or
+  stops taking a TCP test's data, for 120 seconds. A UDP test the server sends is not watched so:
+  it runs for the time the client asked plus 40 seconds, unless the client closes its connection
+  or you stop the server. A client may ask for socket buffers of up to 64 MiB each and 256 MiB for the whole test.
   An iperf3 client that asks for more, such as a test longer than an hour or a buffer over 64 MiB a
   socket, is refused with iperf3's own error, which may not name the limit.
 - **Keeps** its settings in `%APPDATA%\com.tedkj.vibeperf` and the last 200 tests in

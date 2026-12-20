@@ -511,7 +511,12 @@ impl App {
         let data = app.svc.mode.dir().map(|d| d.join(crate::portable::DATA).display().to_string()).unwrap_or_default();
         ui.set_portable_tip(s(match &app.svc.mode {
             Mode::Portable { .. } => format!("Settings and tests are kept in {data}. {PORTABLE_TRACE}"),
-            Mode::ReadOnly { .. } => format!("{data} cannot be written: settings and tests are kept until VibePerf closes. {PORTABLE_TRACE}"),
+            // Read-only by a link at the data folder or right under it, though it can be written:
+            // the tip names the link instead of saying the folder cannot be written.
+            Mode::ReadOnly { dir } => match crate::portable::data_link(dir) {
+                Some(link) => format!("{} is a link VibePerf does not use: settings and tests are kept until VibePerf closes. {PORTABLE_TRACE}", link.display()),
+                None => format!("{data} cannot be written: settings and tests are kept until VibePerf closes. {PORTABLE_TRACE}"),
+            },
             Mode::Installed => String::new(),
         }));
         ui.set_tiles(ModelRc::from(app.tiles.clone()));
@@ -1054,7 +1059,9 @@ impl App {
                 Event::Blind(why) => {
                     let mut st = self.st.borrow_mut();
                     st.history_loaded = true;
-                    st.history_note = format!("history.json cannot be read right now ({}): new tests are kept here and saved once it can be read.", netinfo::clean(&why));
+                    // A read-only copy never saves: no promise of a save that never comes.
+                    let then = if matches!(self.svc.mode, Mode::ReadOnly { .. }) { "kept until VibePerf closes" } else { "kept here and saved once it can be read" };
+                    st.history_note = format!("history.json cannot be read right now ({}): new tests are {then}.", netinfo::clean(&why));
                 }
                 Event::KeptAside => self.toast("history.json was damaged: it is kept as history.json.broken, and this window's history is saved in its place.", ToastKind::Error),
                 Event::NotOurs => self.toast(crate::prefs::NOT_OURS, ToastKind::Error),

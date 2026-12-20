@@ -818,16 +818,22 @@ pub fn folders() -> Home {
 
 /// A portable copy that never saved anything has no VibePerf-data yet, and the shared folder
 /// checks make only the folders below it: made right before the first write into it. A failure
-/// (a read-only stick) shows as that write's own refusal next. A link at that name is refused
-/// here: the shared checks would go through it.
+/// (a read-only stick) shows as that write's own refusal next. A link at that name, or at its
+/// config or local, is refused here: the shared checks would go through the first.
 fn make_data_root(svc: &Services) -> Result<(), Failure> {
     if let Some(d) = &svc.portable {
         let _ = crate::portable::make_data_root(d);
-        if crate::portable::data_root_is_link(d) {
-            return Err(Failure::refused("VibePerf-data beside the exe leads elsewhere through a link, which the command line never follows, so nothing was done.", "link").with_path(&d.join(crate::portable::DATA)));
-        }
     }
-    Ok(())
+    data_link_refused(svc)
+}
+
+/// A portable copy whose VibePerf-data, or its config or local, is a link: every command that
+/// reads or writes those folders is refused, naming the link (`portable::data_link`).
+fn data_link_refused(svc: &Services) -> Result<(), Failure> {
+    match svc.portable.as_deref().and_then(crate::portable::data_link) {
+        Some(link) => Err(Failure::refused("VibePerf-data beside the exe, or config or local in it, leads elsewhere through a link, which the command line never follows, so nothing was done.", "link").with_path(&link)),
+        None => Ok(()),
+    }
 }
 
 /// What the shared run machinery needs from VibePerf: its error type, its path rule and reader,
@@ -1070,6 +1076,12 @@ fn body(call: &Call, svc: &Services) -> Outcome<J> {
     // refuses.
     if p.name() != "info" && !guard::on_this_pc(&svc.paths.local_data) {
         return Outcome::fail(profile_off_pc());
+    }
+    // A portable copy's data folder that leads elsewhere through a link is never read or written.
+    if p.name() != "info"
+        && let Err(f) = data_link_refused(svc)
+    {
+        return Outcome::fail(f);
     }
     let r = match (p.name(), p.started_by()) {
         ("run", None) => return run_now(call, svc),

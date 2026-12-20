@@ -380,9 +380,11 @@ pub fn one_line(r: &RunRecord) -> String {
     } else if let Some(n) = r.dirs.iter().filter_map(|d| d.peer_retrans).reduce(i64::saturating_add) {
         parts.push(format!("{n} segments retransmitted ({})", r.peer_word()));
     }
-    match r.latency.as_ref().and_then(|l| Some((l.added_ms()?, l.grade()?))) {
-        Some((a, g)) => parts.push(format!("{} under load ({g})", added_text(a))),
-        None => parts.push("latency not measured".into()),
+    match r.latency.as_ref().map(|l| (l, l.added_ms().zip(l.grade()))) {
+        Some((_, Some((a, g)))) => parts.push(format!("{} under load ({g})", added_text(a))),
+        // Idle answered and nothing under load did: the worst case, said as latency_text does.
+        Some((l, None)) if l.target.is_some() && l.idle_ms.is_some() && l.loaded_ms.is_none() && l.loaded_sent > 0 => parts.push("no reply under load".into()),
+        _ => parts.push("latency not measured".into()),
     }
     parts.push(format!("{} s {}{x}", r.settings.seconds, r.settings.proto));
     let mut line = parts.join(", ");

@@ -230,7 +230,7 @@ fn live_latency(idle: &Pings, loaded: &Pings, target: Option<&latency::Target>, 
         return tile("LATENCY", DASH, if idle.sent > 0 { "not measured: no ping answered" } else { "not measured" });
     }
     let i = latency::median_us(&idle.rtts).map(|v| v / 1000.0);
-    let lo = latency::median_us(&loaded.rtts).map(|v| v / 1000.0);
+    let lo = latency::median_us(&loaded.loaded_us()).map(|v| v / 1000.0);
     match (i, lo) {
         (Some(i), Some(lo)) => tile("LATENCY", format!("{} \u{2192} {}", run::ms_text(i), run::ms_text(lo)), "idle \u{2192} loaded so far"),
         (Some(i), None) => tile("LATENCY", run::ms_text(i), "idle"),
@@ -240,8 +240,9 @@ fn live_latency(idle: &Pings, loaded: &Pings, target: Option<&latency::Target>, 
 
 /// The grade so far: only after a second of pings under load (ten), never from one or two.
 fn live_grade(idle: &Pings, loaded: &Pings) -> Tile {
-    match (latency::median_us(&idle.rtts), latency::median_us(&loaded.rtts)) {
-        (Some(i), Some(lo)) if loaded.rtts.len() >= 10 => {
+    let under_load = loaded.loaded_us();
+    match (latency::median_us(&idle.rtts), latency::median_us(&under_load)) {
+        (Some(i), Some(lo)) if under_load.len() >= 10 => {
             let added = (lo - i) / 1000.0;
             let g = latency::grade(added);
             let mut t = tile("GRADE", g, format!("{} so far", run::added_text(added)));

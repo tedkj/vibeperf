@@ -89,6 +89,18 @@ impl Pings {
     pub fn lost(&self) -> usize {
         self.sent.saturating_sub(self.rtts.len())
     }
+
+    /// The round trips under load, each ping with no reply counted as the full timeout: when
+    /// the queue grows past a second only the early, quick pings come back, and their median
+    /// alone would grade the worst bloat as none. Empty when no ping was answered (unknown).
+    pub fn loaded_us(&self) -> Vec<u32> {
+        if self.rtts.is_empty() {
+            return Vec::new();
+        }
+        let mut v = self.rtts.clone();
+        v.extend(std::iter::repeat_n(TIMEOUT_MS * 1000, self.lost()));
+        v
+    }
 }
 
 /// The target from the idle phase: the peer when it answered enough, else the gateway when it
@@ -119,11 +131,12 @@ pub struct Summary {
 
 impl Summary {
     pub fn build(target: Option<Target>, idle: &Pings, loaded: &Pings) -> Summary {
+        let under_load = loaded.loaded_us();
         Summary {
             target,
             idle_ms: median_us(&idle.rtts).map(|v| v / 1000.0),
-            loaded_ms: median_us(&loaded.rtts).map(|v| v / 1000.0),
-            loaded_p95_ms: p95_us(&loaded.rtts).map(|v| v / 1000.0),
+            loaded_ms: median_us(&under_load).map(|v| v / 1000.0),
+            loaded_p95_ms: p95_us(&under_load).map(|v| v / 1000.0),
             idle_sent: idle.sent,
             idle_lost: idle.lost(),
             loaded_sent: loaded.sent,

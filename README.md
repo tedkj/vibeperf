@@ -39,14 +39,12 @@ Slint interface, with no browser engine inside.
   to the exe) it keeps them in `VibePerf-data` beside the exe instead, and writes nothing to the
   PC's profile or registry. A copy on the drive that holds Windows or your AppData folder is never
   taken for a stick: only a file named `portable` makes it portable. What stays on the PC: the
-  firewall rules the server asks for, while it runs (a rule left by a crash is cleared the next
-  time VibePerf asks Windows for its rules on that PC, which is when you start its server on a
-  Private network where Windows Firewall is on and no other allow rule lets VibePerf in, and you
-  agree, or when you press Remove in server mode, one Windows prompt; just running VibePerf, or
-  starting its server where it needs no rule, does not clear it, so one left on a PC the stick
-  never comes back to stays there), any block rules you choose to remove, and what Windows records
-  of every program run (Prefetch, recent-programs lists). On a stick that cannot be written, the
-  settings and tests it finds there are used and new ones last until VibePerf closes.
+  firewall rules the server asks for, while it runs, any block rules you choose to remove, and
+  what Windows records of every program run (Prefetch, recent-programs lists). A rule left by a
+  crash is cleared when you next start the server on a Private network and agree to the firewall
+  question, or when you press Remove in server mode (one Windows prompt). Just running VibePerf
+  does not clear it. On a stick that cannot be written, the settings and tests it finds there are
+  used and new ones last until VibePerf closes.
 
 ## What it connects to
 

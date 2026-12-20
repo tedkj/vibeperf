@@ -27,9 +27,11 @@ Slint interface, with no browser engine inside.
   its publisher. Check it before you agree. It also works when a standard user types an
   administrator's name and password (or PIN) at the Windows prompt.
 - **A test it serves** lasts at most an hour, and ends when the other PC stops sending data, or
-  stops taking a TCP test's data, for 120 seconds. A UDP test the server sends is not watched so:
-  it runs for the time the client asked plus 40 seconds, unless the client closes its connection
-  or you stop the server. A client may ask for socket buffers of up to 64 MiB each and 256 MiB for the whole test.
+  stops taking a TCP test's data, for 120 seconds. A UDP test in which only the server sends
+  (reverse) is not watched so: it runs for the time the client asked plus 40 seconds, or an hour
+  when the client asked for an amount of data instead of a time, unless the client closes its
+  connection or you stop the server. A both-ways UDP test is watched on the data the server
+  receives. A client may ask for socket buffers of up to 64 MiB each and 256 MiB for the whole test.
   An iperf3 client that asks for more, such as a test longer than an hour or a buffer over 64 MiB a
   socket, is refused with iperf3's own error, which may not name the limit.
 - **Keeps** its settings in `%APPDATA%\com.tedkj.vibeperf` and the last 200 tests in
@@ -38,11 +40,13 @@ Slint interface, with no browser engine inside.
   PC's profile or registry. A copy on the drive that holds Windows or your AppData folder is never
   taken for a stick: only a file named `portable` makes it portable. What stays on the PC: the
   firewall rules the server asks for, while it runs (a rule left by a crash is cleared the next
-  time VibePerf starts its server on that PC, or when you press Remove in server mode, one Windows
-  prompt; just running VibePerf does not clear it, so one left on a PC the stick never comes back
-  to stays there), any block rules you choose to remove, and what Windows records of every program
-  run (Prefetch, recent-programs lists). On a stick that cannot be written, the settings and tests
-  it finds there are used and new ones last until VibePerf closes.
+  time VibePerf asks Windows for its rules on that PC, which is when you start its server on a
+  Private network where Windows Firewall is on and no other allow rule lets VibePerf in, and you
+  agree, or when you press Remove in server mode, one Windows prompt; just running VibePerf, or
+  starting its server where it needs no rule, does not clear it, so one left on a PC the stick
+  never comes back to stays there), any block rules you choose to remove, and what Windows records
+  of every program run (Prefetch, recent-programs lists). On a stick that cannot be written, the
+  settings and tests it finds there are used and new ones last until VibePerf closes.
 
 ## What it connects to
 

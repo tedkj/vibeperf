@@ -210,7 +210,7 @@ const STOP: Cmd = Cmd {
 };
 
 const RUNS: Cmd = Cmd {
-    result: "summary; runs [ { id, file, command (run or serve), state, stale, from, to, host, address, summary } ] (a serve's host and address are null); runs_total; more; skipped (files that are not VibePerf run files).",
+    result: "summary; runs [ { id, file, command (run or serve), state, stale, from, to, host, address, summary } ] (a serve's host and address are null); runs_total; cut (true when the runs folder held more entries than one listing reads: runs_total is then only the runs among those read, at least that many); more; skipped (files that are not VibePerf run files).",
     ..core::RUNS
 };
 
@@ -3400,6 +3400,13 @@ fn runs(limit: usize, svc: &Services) -> Result<J, Failure> {
             }
         })
     })?;
+    Ok(runs_result(listing, going))
+}
+
+/// `runs`' result from the listing. A listing that was `cut` (the runs folder held more entries
+/// than one listing reads) saw only some of the runs: its total is at least that many, and the
+/// runs it did not read may be newer, so the summary claims neither "no runs" nor "the newest".
+fn runs_result(listing: cli_runs::Listing<J>, going: usize) -> J {
     let skipped = match listing.skipped {
         0 => String::new(),
         1 => ", 1 file skipped (not a VibePerf run file)".to_string(),
@@ -3407,12 +3414,15 @@ fn runs(limit: usize, svc: &Services) -> Result<J, Failure> {
     };
     // Files skipped are no runs: counted on their own.
     let total = listing.total.saturating_sub(listing.skipped);
-    let summary = match (total, listing.rows.len(), listing.skipped) {
-        (0, _, 0) => "There are no runs.".to_string(),
-        (_, 0, _) => format!("No runs listed{skipped}."),
-        (t, n, _) => format!("{t} run{}; the newest {n} listed, {going} of them going on{skipped}.", if t == 1 { "" } else { "s" }),
+    let s = if total == 1 { "" } else { "s" };
+    let summary = match (total, listing.rows.len(), listing.skipped, listing.cut) {
+        (0, _, 0, false) => "There are no runs.".to_string(),
+        (0, _, 0, true) => "The runs folder holds more entries than one listing reads, and none of those read is a run.".to_string(),
+        (_, 0, _, _) => format!("No runs listed{skipped}."),
+        (t, n, _, false) => format!("{t} run{s}; the newest {n} listed, {going} of them going on{skipped}."),
+        (t, n, _, true) => format!("At least {t} run{s}; the runs folder holds more entries than one listing reads, so the {n} listed may not be the newest, {going} of them going on{skipped}."),
     };
-    Ok(J::result(summary, vec![("runs", J::Arr(listing.rows)), ("runs_total", J::from(total)), ("more", J::from(listing.more)), ("skipped", J::from(listing.skipped))]))
+    J::result(summary, vec![("runs", J::Arr(listing.rows)), ("runs_total", J::from(total)), ("cut", J::from(listing.cut)), ("more", J::from(listing.more)), ("skipped", J::from(listing.skipped))])
 }
 
 // ---------- info ----------

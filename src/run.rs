@@ -218,6 +218,24 @@ fn total(counts: impl Iterator<Item = u64>) -> u64 {
     counts.fold(0, u64::saturating_add)
 }
 
+/// A UDP stream's datagrams after the last one the receiver saw, when they are more than can be on
+/// the way as a test ends: more than 100 ms of the rate, and what the sender sent in the time it
+/// ran longer than the receiver (a round trip in a reverse test). The receiver counts only the
+/// gaps below the highest number it saw, so data that stops arriving would read as no loss.
+/// 0 too when the peer names no time, or the receiver got data but names no number.
+pub fn udp_tail(own: &Side, secs: f64, peer: &crate::proto::StreamResult) -> u64 {
+    let Some(their_secs) = peer.duration() else { return 0 };
+    let theirs = (peer.packets.max(0) as u64, their_secs, peer.bytes);
+    let mine = (own.packets, secs, own.bytes);
+    let ((sent, sent_secs, _), (highest, recv_secs, got)) = if own.send { (mine, theirs) } else { (theirs, mine) };
+    if highest == 0 && got > 0 {
+        return 0;
+    }
+    let tail = sent.saturating_sub(highest);
+    let on_the_way = sent as f64 / sent_secs * (0.1 + (sent_secs - recv_secs).max(0.0)) + 1.0;
+    if tail as f64 > on_the_way { tail } else { 0 }
+}
+
 /// Each direction's numbers from this side's streams (measured over `secs`) and the peer's
 /// results (None: not exchanged, as for a stopped test). The peer's streams are matched by id:
 /// an id that is not there leaves the other end unknown rather than guessed.
@@ -260,10 +278,11 @@ pub fn directions(proto: Proto, own: &[Side], secs: f64, peer: Option<&Results>)
                 }
             }
             Proto::Udp => {
+                let tail = theirs.as_ref().map_or(0, |t| total(mine.iter().zip(t).map(|(s, p)| udp_tail(s, secs, p))));
                 if send {
                     d.udp_total = Some(mine.iter().map(|s| s.packets).sum());
                     if let Some(t) = &theirs {
-                        d.udp_lost = Some(total(t.iter().map(|p| p.errors.max(0) as u64)));
+                        d.udp_lost = Some(total(t.iter().map(|p| p.errors.max(0) as u64)).saturating_add(tail));
                         d.jitter_ms = Some(t.iter().map(|p| p.jitter).sum::<f64>() / t.len() as f64 * 1000.0);
                     }
                 } else {
@@ -273,7 +292,10 @@ pub fn directions(proto: Proto, own: &[Side], secs: f64, peer: Option<&Results>)
                     // The total is what the sender sent (iperf3's sum line), else the highest
                     // number this side saw.
                     d.udp_total = Some(match &theirs {
-                        Some(t) if t.iter().all(|p| p.packets > 0) => total(t.iter().map(|p| p.packets as u64)),
+                        Some(t) if t.iter().all(|p| p.packets > 0) => {
+                            d.udp_lost = d.udp_lost.map(|l| l.saturating_add(tail));
+                            total(t.iter().map(|p| p.packets as u64))
+                        }
                         _ => total(mine.iter().map(|s| s.packets)),
                     });
                 }

@@ -654,21 +654,28 @@ pub(crate) fn sides(meter: &Meter) -> Vec<Side> {
 }
 
 /// The final rows: each stream's average over the test, and for a UDP sender the receiver's
-/// loss and jitter from the peer's results.
+/// loss and jitter from the peer's results. Datagrams that stopped arriving are lost
+/// (`run::udp_tail`): of those the peer sent, for a receiver.
 pub(crate) fn final_rows(meter: &Meter, proto_: Proto, secs: f64, peer: Option<&proto::Results>) -> Vec<StreamRow> {
     meter
         .slots
         .iter()
-        .map(|s| {
+        .zip(sides(meter))
+        .map(|(s, side)| {
             let mut r = live_row(s, proto_);
             r.bytes = meter.counted_bytes(s);
             r.mbps = if secs > 0.0 { r.bytes as f64 * 8.0 / secs / 1e6 } else { 0.0 };
             if proto_ == Proto::Udp
-                && s.role == Role::Send
                 && let Some(p) = peer.and_then(|p| p.streams.iter().find(|x| x.id == s.id))
             {
-                r.jitter_ms = Some(p.jitter * 1000.0);
-                r.lost = Some(p.errors.max(0) as u64);
+                let tail = run::udp_tail(&side, secs, p);
+                if side.send {
+                    r.jitter_ms = Some(p.jitter * 1000.0);
+                    r.lost = Some((p.errors.max(0) as u64).saturating_add(tail));
+                } else if tail > 0 {
+                    r.lost = r.lost.map(|l| l.saturating_add(tail));
+                    r.total = Some(p.packets as u64);
+                }
             }
             r
         })

@@ -127,7 +127,8 @@ fn loss_tile(dirs: &[DirResult]) -> Tile {
     let mut t = tile("LOSS", run::percent_text(p), format!("{} of {}", thousands(lost), thousands(total)));
     t.state = if p >= 1.0 { 3 } else if p > 0.0 { 2 } else { 1 };
     let ooo: u64 = known.iter().filter_map(|d| d.udp_ooo).fold(0, u64::saturating_add);
-    t.tip = if ooo > 0 { format!("Datagrams lost (gaps in the sequence), of those sent. {ooo} more came out of order.") } else { "Datagrams lost (gaps in the sequence), of those sent.".into() };
+    let what = "Datagrams that never arrived (gaps in the sequence, or nothing more at the end), of those sent.";
+    t.tip = if ooo > 0 { format!("{what} {ooo} more came out of order.") } else { what.into() };
     t
 }
 

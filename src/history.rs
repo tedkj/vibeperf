@@ -81,6 +81,9 @@ pub enum Event {
     /// (they wait in memory): told once, again only after a write went through
     /// (the family check; `Store::take_not_ours`).
     NotOurs,
+    /// A write did not go through (a full disk, access denied): the changes wait in memory. Told
+    /// once, again only after a write went through (`Store::take_unsaved`).
+    Unsaved,
 }
 
 pub type HistoryChange = Change<History>;
@@ -116,10 +119,11 @@ fn run(store: Store<History>, rx: Receiver<HistoryChange>, events: Arc<Mutex<Vec
         }
     }
     loop {
+        let mut done = 0;
         match rx.recv_timeout(if blind { RETRY } else { Duration::from_secs(3600) }) {
             Ok(f) => {
                 store.change(f);
-                pending.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+                done = 1;
                 if store.take_garbled() {
                     tell(&events, Event::KeptAside);
                 }
@@ -153,6 +157,12 @@ fn run(store: Store<History>, rx: Receiver<HistoryChange>, events: Arc<Mutex<Vec
                 Loaded::Unreadable(_) => {}
             }
         }
+        // While blind the window's note already says so.
+        if !blind && store.take_unsaved() {
+            tell(&events, Event::Unsaved);
+        }
+        // Last: the window looks for news until its change is done.
+        pending.fetch_sub(done, std::sync::atomic::Ordering::SeqCst);
     }
     store.flush();
 }

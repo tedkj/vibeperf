@@ -707,6 +707,9 @@ impl App {
         if self.store.take_garbled() {
             self.toast("prefs.json was damaged: it is kept as prefs.json.broken, and this window's settings are saved in its place.", ToastKind::Error);
         }
+        if self.store.take_unsaved() {
+            self.toast("prefs.json cannot be saved right now. Your settings are kept in this window; VibePerf tries again at the next change and when it closes.", ToastKind::Error);
+        }
     }
 
     /// At exit (and in tests): the prefs writer's last changes onto the file, two seconds at most
@@ -1029,6 +1032,8 @@ impl App {
                 self.history_pending.fetch_sub(1, Ordering::SeqCst);
             }
         }
+        // The thread may have news about it (a save that failed).
+        self.ensure_poll();
     }
 
     fn poll_history(&self) {
@@ -1066,6 +1071,7 @@ impl App {
                 }
                 Event::KeptAside => self.toast("history.json was damaged: it is kept as history.json.broken, and this window's history is saved in its place.", ToastKind::Error),
                 Event::NotOurs => self.toast(crate::prefs::NOT_OURS, ToastKind::Error),
+                Event::Unsaved => self.toast("history.json cannot be saved right now. New tests and labels are kept in this window; VibePerf tries again at the next one and when it closes.", ToastKind::Error),
             }
         }
         self.refresh_all();
@@ -1537,6 +1543,8 @@ impl App {
             || st.reach_job.is_some()
             || !st.history_loaded
             || !st.history_note.is_empty()
+            || self.history_pending.load(Ordering::SeqCst) > 0
+            || !self.history_events.lock().unwrap_or_else(|e| e.into_inner()).is_empty()
     }
 
     fn ensure_poll(&self) {

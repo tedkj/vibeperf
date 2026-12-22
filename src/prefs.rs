@@ -42,6 +42,9 @@ pub struct Store<T> {
     not_ours: Arc<AtomicBool>,
     /// `not_ours` was told (once, until a write goes through again).
     not_ours_told: Arc<AtomicBool>,
+    /// The last write did not go through (`take_unsaved`), and whether the window has said so.
+    unsaved: Arc<AtomicBool>,
+    unsaved_told: Arc<AtomicBool>,
     /// Stopped (`stop`): nothing more is written but a write already inside `write_atomic`; set
     /// at exit when the window stops waiting for its writer.
     stopped: Arc<AtomicBool>,
@@ -70,6 +73,8 @@ impl<T> Clone for Store<T> {
             locked: self.locked,
             not_ours: self.not_ours.clone(),
             not_ours_told: self.not_ours_told.clone(),
+            unsaved: self.unsaved.clone(),
+            unsaved_told: self.unsaved_told.clone(),
             stopped: self.stopped.clone(),
             written: self.written.clone(),
             memory_only: self.memory_only,
@@ -156,6 +161,8 @@ impl<T: Serialize + DeserializeOwned + Default + Clone + PartialEq + Send + 'sta
             locked: false,
             not_ours: Default::default(),
             not_ours_told: Default::default(),
+            unsaved: Default::default(),
+            unsaved_told: Default::default(),
             stopped: Default::default(),
             written: Default::default(),
             memory_only: false,
@@ -256,6 +263,13 @@ impl<T: Serialize + DeserializeOwned + Default + Clone + PartialEq + Send + 'sta
         self.not_ours.load(Ordering::Relaxed) && !self.not_ours_told.swap(true, Ordering::Relaxed)
     }
 
+    /// Whether a write did not go through (a full disk, access denied, the lock busy, a file that
+    /// cannot be read or moved aside) and the window has not said so yet: true once, until a write
+    /// lands again. The changes wait in memory.
+    pub fn take_unsaved(&self) -> bool {
+        self.unsaved.load(Ordering::Relaxed) && !self.unsaved_told.swap(true, Ordering::Relaxed)
+    }
+
     /// One change of this window's: kept until it is in the file, and written now (`flush`). Call
     /// it off the UI thread (it reads the file).
     pub fn change(&self, f: Change<T>) {
@@ -349,7 +363,10 @@ impl<T: Serialize + DeserializeOwned + Default + Clone + PartialEq + Send + 'sta
                 Ok(h) => h,
                 // Busy: nothing written, the changes wait (the next change or the exit tries
                 // again).
-                Err(crate::store_lock::Blocked::Busy) => return,
+                Err(crate::store_lock::Blocked::Busy) => {
+                    self.unsaved.store(true, Ordering::Relaxed);
+                    return;
+                }
                 // A read-only file planted there: never written until it is gone; the changes
                 // wait in memory and the window says so once (`take_not_ours`).
                 Err(crate::store_lock::Blocked::NotOurs) => {
@@ -373,7 +390,10 @@ impl<T: Serialize + DeserializeOwned + Default + Clone + PartialEq + Send + 'sta
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(lock(&self.own).clone()),
             Err(_) => None,
         };
-        let Some(mut v) = base else { return };
+        let Some(mut v) = base else {
+            self.unsaved.store(true, Ordering::Relaxed);
+            return;
+        };
         let todo: Vec<Change<T>> = lock(&self.changes)[..n].to_vec();
         for f in &todo {
             f(&mut v);
@@ -389,11 +409,15 @@ impl<T: Serialize + DeserializeOwned + Default + Clone + PartialEq + Send + 'sta
             *lock(&self.own) = v;
             self.not_ours.store(false, Ordering::Relaxed);
             self.not_ours_told.store(false, Ordering::Relaxed);
+            self.unsaved.store(false, Ordering::Relaxed);
+            self.unsaved_told.store(false, Ordering::Relaxed);
             // Kept aside and replaced: now it is true to say so (unless it is the one told at start).
             if self.aside.swap(false, Ordering::SeqCst) && !self.noted.load(Ordering::SeqCst) {
                 self.garbled_new.store(true, Ordering::SeqCst);
             }
             self.noted.store(false, Ordering::SeqCst);
+        } else {
+            self.unsaved.store(true, Ordering::Relaxed);
         }
     }
 }

@@ -21,8 +21,9 @@ Slint interface, with no browser engine inside.
   close VibePerf, and after a crash too. On a network Windows calls Public (a cafe's Wi-Fi, and
   often a new network at home) the rule would not apply, so VibePerf asks nothing and tells you to
   set the network to Private in Windows Settings and start the server again if other PCs should
-  reach the server. A Domain network (a company's) cannot be used for this. If you say
-  no, VibePerf still works as a client. VibePerf itself never runs elevated. The helper is this
+  reach the server. A Domain network (a company's) cannot be used for this. Where a firewall rule
+  of your own already lets other PCs in on that port, they reach the server on any network. If you say
+  no to the Windows prompt, VibePerf still works as a client. VibePerf itself never runs elevated. The helper is this
   same program, VibePerf.exe, started again with administrator rights. The Windows prompt shows
   its publisher. Check it before you agree. It also works when a standard user types an
   administrator's name and password (or PIN) at the Windows prompt.

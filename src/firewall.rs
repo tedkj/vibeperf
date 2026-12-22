@@ -552,6 +552,21 @@ pub fn allowed_already(rules: &[Rule], exe: &Path, port: u16, protocol: i32, act
     })
 }
 
+/// An enabled inbound allow rule of someone else's lets some other PC reach this exe on TCP
+/// `port` (iperf3's control connection) on an active profile, and no block rule for this exe
+/// stands there: from any remote range, for this exe or, when the rule names the port, for every
+/// program. A rule with neither a program nor a port does not count: Windows keeps dozens for
+/// store apps that read just like that, and they let no one in here.
+pub fn lets_some_in(rules: &[Rule], exe: &Path, port: u16, active_profiles: i32) -> bool {
+    let here = |r: &&Rule| r.profiles & active_profiles != 0;
+    let names_port = |p: &str| !matches!(p.trim().to_ascii_lowercase().as_str(), "" | "*" | "any");
+    !rules.iter().filter(here).any(|r| blocks_this_exe(r, exe))
+        && rules.iter().filter(here).any(|r| {
+            let program = same_app(&r.app, exe) || (r.app.trim().is_empty() && names_port(&r.ports));
+            r.inbound && r.allow && r.enabled && !is_ours(r) && program && (r.protocol == NET_FW_IP_PROTOCOL_TCP || r.protocol == 256) && port_in(&r.ports, port)
+        })
+}
+
 /// The active profiles' bits (for `allowed_already`); None when they cannot be read, or there
 /// are none (every rule would "cover" no profile at all).
 pub fn active_profiles() -> Option<i32> {

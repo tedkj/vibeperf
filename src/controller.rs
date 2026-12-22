@@ -48,6 +48,9 @@ pub struct FwCheck {
     pub blocks: Vec<BlockRule>,
     /// An allow rule of someone else's already covers TCP and UDP on the port.
     pub allowed: bool,
+    /// An allow rule of someone else's lets some other PC in on the port (a port rule for every
+    /// program, a TCP-only one, one for a remote range: `firewall::lets_some_in`).
+    pub lets_some_in: bool,
 }
 
 /// An inbound block rule for this exe: Windows makes one when its "allow access?" prompt is
@@ -70,7 +73,8 @@ pub fn system_fw_check(exe: &Path, port: u16) -> FwCheck {
 fn fw_check_from(status: Result<firewall::Status, String>, rules: &[firewall::Rule], active: Option<i32>, exe: &Path, port: u16) -> FwCheck {
     let blocks = rules.iter().filter(|r| firewall::blocks_this_exe(r, exe)).map(|r| BlockRule { name: r.name.clone(), profiles: firewall::profile_names(r.profiles) }).collect();
     let allowed = active.is_some_and(|a| firewall::allowed_already(rules, exe, port, 6, a) && firewall::allowed_already(rules, exe, port, 17, a));
-    FwCheck { status, blocks, allowed }
+    let lets_some_in = active.is_some_and(|a| firewall::lets_some_in(rules, exe, port, a));
+    FwCheck { status, blocks, allowed, lets_some_in }
 }
 
 /// The start-up count of `rules`: this user's VibePerf rules whose window is gone (or an older
@@ -1364,6 +1368,10 @@ impl App {
                 return self.launch_server(port, ("Windows Firewall blocks all incoming connections on this network (Windows Security > Firewall): other PCs cannot reach this server.".into(), 2));
             }
             Ok(_) if c.allowed && c.blocks.is_empty() => return self.launch_server(port, ("An allow rule for VibePerf is already in place.".into(), 0)),
+            // Not Private, but a rule made by hand already lets someone in: they reach it.
+            Ok(st) if st.active & firewall::PRIVATE == 0 && c.lets_some_in => {
+                return self.launch_server(port, (format!("An allow rule in Windows Firewall already covers TCP {port} on this network: the PCs it lets in can reach this server."), 0));
+            }
             // VibePerf's rule applies on Private networks only: on any other it would let no one
             // in, so Windows is not asked, and the note says how to share. The server listens on
             // this PC only there: listening on every address with no rule for the network would

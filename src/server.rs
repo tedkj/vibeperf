@@ -657,7 +657,7 @@ impl Serve {
     }
 
     /// The UDP thread: during CREATE_STREAMS a 4-byte datagram from the client's address is a
-    /// stream's hello (answered, numbered in order); after that, datagrams from a receiving
+    /// stream's hello (answered, numbered in order; a repeat is answered again); after that, datagrams from a receiving
     /// stream's address count for it, everything else is dropped.
     fn start_udp(&mut self, p: &Params, len: u32) -> Arc<Mutex<Vec<SocketAddr>>> {
         let peers: Arc<Mutex<Vec<SocketAddr>>> = Arc::new(Mutex::new(Vec::new()));
@@ -679,6 +679,10 @@ impl Serve {
                             // `from` stays as the socket gave it: on the socket for both families an
                             // IPv4 client is ::ffff:a.b.c.d, and Windows sends to no other form.
                             match index.get(&from) {
+                                // The hello again: the reply was lost on the way.
+                                Some(_) if buf[..k] == proto::UDP_CONNECT_MSG => {
+                                    let _ = sock_.send_to(&proto::UDP_CONNECT_REPLY, from);
+                                }
                                 Some(&i) => {
                                     if roles[i] == Role::Recv && counting.load(Ordering::Relaxed) {
                                         udp::take(&mut rx[i], &buf[..k], wide, &counters[i]);

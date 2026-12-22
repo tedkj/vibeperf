@@ -426,6 +426,8 @@ struct State {
     stale: usize,
     note: (String, i32),
     serving_port: u16,
+    /// Where the server listens (on this PC only: `PC_ONLY`).
+    serving_bind: Option<IpAddr>,
     // Toasts.
     toast_seq: i32,
     /// Each toast's timer generation (only the newest timer counts) and its full time in ms.
@@ -1427,6 +1429,7 @@ impl App {
             st.server = Some(srv);
             st.server_seen = u64::MAX;
             st.serving_port = port;
+            st.serving_bind = Some(bind);
             st.note = note;
         }
         self.load_reach();
@@ -1774,7 +1777,9 @@ impl App {
             "Start server"
         };
         let port = st.serving_port;
-        let first = self.reach.row_data(0).map(|r| r.addr.to_string());
+        // Listening on this PC only: no other computer reaches it, on any of its addresses.
+        let here = st.serving_bind.filter(|b| serving && b.is_loopback());
+        let first = here.map(|b| b.to_string()).or_else(|| self.reach.row_data(0).map(|r| r.addr.to_string()));
         drop(st);
         ui.set_serving(serving);
         ui.set_server_busy(busy && !serving);
@@ -1782,9 +1787,10 @@ impl App {
         ui.set_server_note(s(netinfo::clean(&note)));
         ui.set_server_note_state(state);
         ui.set_server_note_action(s(action));
-        ui.set_reach_empty(s(if self.st.borrow().reach_job.is_some() { "Reading this computer's addresses…" } else { "No network adapter is up." }));
+        ui.set_reach(if here.is_some() { ModelRc::default() } else { ModelRc::from(self.reach.clone()) });
+        ui.set_reach_empty(s(if here.is_some() { "Other computers cannot reach this server." } else if self.st.borrow().reach_job.is_some() { "Reading this computer's addresses…" } else { "No network adapter is up." }));
         if serving {
-            ui.set_server_hint(s("Serving. On another computer, run iperf3 or VibePerf against this one:"));
+            ui.set_server_hint(s(if here.is_some() { "Serving, for this computer only. Run iperf3 or VibePerf on this computer against:" } else { "Serving. On another computer, run iperf3 or VibePerf against this one:" }));
             let host = first.unwrap_or_else(|| "this-pc".into());
             let host = if host.contains(':') { format!("[{host}]") } else { host };
             let p = if port == crate::proto::DEFAULT_PORT { String::new() } else { format!(" -p {port}") };

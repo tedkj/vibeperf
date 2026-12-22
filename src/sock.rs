@@ -107,6 +107,9 @@ fn bind_raw(s: SOCKET, a: &SocketAddr) -> io::Result<()> {
 /// ask the user about it.)
 fn bound(bind: IpAddr, port: u16, kind: i32, proto: i32) -> io::Result<Raw> {
     let v6_any = bind == IpAddr::from([0u16; 8]);
+    // An IPv4 address written as IPv6 (::ffff:a.b.c.d) is on both too: the tests' way to a
+    // dual-stack socket on loopback only.
+    let both = v6_any || matches!(bind, IpAddr::V6(a) if a.to_ipv4_mapped().is_some());
     let first = Raw::new(if bind.is_ipv6() { AF_INET6 as i32 } else { AF_INET as i32 }, kind, proto);
     let (s, at) = match first {
         Ok(s) => (s, bind),
@@ -114,7 +117,7 @@ fn bound(bind: IpAddr, port: u16, kind: i32, proto: i32) -> io::Result<Raw> {
         Err(e) => return Err(e),
     };
     if at.is_ipv6() {
-        setopt(s.0, IPPROTO_IPV6, IPV6_V6ONLY, if v6_any { 0u32 } else { 1u32 })?;
+        setopt(s.0, IPPROTO_IPV6, IPV6_V6ONLY, if both { 0u32 } else { 1u32 })?;
     }
     setopt(s.0, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, 1u32)?;
     bind_raw(s.0, &SocketAddr::new(at, port))?;

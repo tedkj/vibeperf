@@ -676,14 +676,15 @@ impl Serve {
                 while !stop.load(Ordering::Relaxed) {
                     match sock_.recv_from(&mut buf) {
                         Ok((k, from)) => {
-                            let from = sock::canonical(from);
+                            // `from` stays as the socket gave it: on the socket for both families an
+                            // IPv4 client is ::ffff:a.b.c.d, and Windows sends to no other form.
                             match index.get(&from) {
                                 Some(&i) => {
                                     if roles[i] == Role::Recv && counting.load(Ordering::Relaxed) {
                                         udp::take(&mut rx[i], &buf[..k], wide, &counters[i]);
                                     }
                                 }
-                                None if k == 4 && index.len() < n && from.ip() == client_ip => {
+                                None if k == 4 && index.len() < n && sock::canonical(from).ip() == client_ip => {
                                     index.insert(from, index.len());
                                     pr.lock().unwrap_or_else(|e| e.into_inner()).push(from);
                                     let _ = sock_.send_to(&proto::UDP_CONNECT_REPLY, from);
@@ -734,7 +735,7 @@ impl Serve {
                     continue;
                 }
                 let Some(to) = peers.get(i).copied() else { continue };
-                if p.dont_fragment && to.is_ipv4() {
+                if p.dont_fragment && sock::canonical(to).is_ipv4() {
                     let _ = sock::set_dont_fragment(&*self.udp);
                 }
                 let (st, c, id, u) = (stop.clone(), slot.c.clone(), slot.id, self.udp.clone());

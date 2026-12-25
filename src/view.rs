@@ -72,11 +72,16 @@ pub fn record_tiles(r: &RunRecord, server: bool) -> Vec<Tile> {
             t
         }
         ds => {
-            let up = ds.iter().find(|d| d.up).and_then(|d| d.headline()).map(|h| h.0);
-            let down = ds.iter().find(|d| !d.up).and_then(|d| d.headline()).map(|h| h.0);
+            let up = ds.iter().find(|d| d.up).and_then(DirResult::recv_mbps);
+            let down = ds.iter().find(|d| !d.up).and_then(DirResult::recv_mbps);
             let (v, unit) = pair(up, down);
             let mut t = tile("THROUGHPUT", v, format!("{unit} up / down"));
-            t.tip = "Each way: the receiver's bytes over its time.".into();
+            t.tip = "Each way shows the receiver's bytes over its time.".into();
+            for d in ds {
+                if let Some((sent, false)) = d.headline() {
+                    t.tip.push_str(&format!(" The sender sent {} {}. The received rate is unknown.", run::rate_text(sent), d.word()));
+                }
+            }
             t
         }
     });

@@ -3,6 +3,7 @@
 //! (bytes per interval per direction, and TCP_INFO of every TCP stream), and notices when the
 //! computer slept or stalled in between (an interval of seconds is not a second).
 
+use crate::run::Side;
 use crate::tcpinfo::{self, TcpInfo};
 use crate::udp::RxStats;
 use std::net::TcpStream;
@@ -69,7 +70,7 @@ pub struct Slot {
     /// A second handle to a TCP stream's socket, for TCP_INFO only.
     pub info: Option<TcpStream>,
     pub thread: Option<JoinHandle<()>>,
-    last_bytes: u64,
+    last: Side,
     first_info: Option<TcpInfo>,
     pub latest: Option<TcpInfo>,
     /// Every receive window this side advertised (a receiving TCP stream).
@@ -82,7 +83,20 @@ pub struct Slot {
 
 impl Slot {
     pub fn new(id: i64, role: Role, info: Option<TcpStream>) -> Slot {
-        Slot { id, role, c: Arc::new(Counters::default()), info, thread: None, last_bytes: 0, first_info: None, latest: None, rcv_wnds: Vec::new(), snd_wnds: Vec::new(), last_mbps: 0.0 }
+        Slot { id, role, c: Arc::new(Counters::default()), info, thread: None, last: Side { id, send: role == Role::Send, ..Side::default() }, first_info: None, latest: None, rcv_wnds: Vec::new(), snd_wnds: Vec::new(), last_mbps: 0.0 }
+    }
+
+    pub(crate) fn side(&self) -> Side {
+        Side {
+            id: self.id,
+            send: self.role == Role::Send,
+            bytes: self.bytes(),
+            packets: self.c.packets.load(Ordering::Relaxed),
+            lost: self.c.lost.load(Ordering::Relaxed),
+            ooo: self.c.ooo.load(Ordering::Relaxed),
+            jitter: self.c.jitter(),
+            retrans: self.retrans_bytes(),
+        }
     }
 
     pub fn bytes(&self) -> u64 {
@@ -254,14 +268,15 @@ impl Meter {
     fn record(&mut self, t: f64, dt: f64) {
         let (mut send, mut recv) = (None::<f64>, None::<f64>);
         for s in &mut self.slots {
-            let b = s.bytes();
-            let delta = b.saturating_sub(s.last_bytes);
-            s.last_bytes = b;
+            let current = s.side();
+            let delta = current.bytes.saturating_sub(s.last.bytes);
+            s.last = current;
             let mbps = if dt > 0.0 { delta as f64 * 8.0 / dt / 1e6 } else { 0.0 };
             s.last_mbps = mbps;
             let sum = if s.role == Role::Send { &mut send } else { &mut recv };
             *sum = Some(sum.unwrap_or(0.0) + mbps);
             s.read_info();
+            s.last.retrans = s.retrans_bytes();
         }
         // A sliver at the very end (the test's last moments after its last full second) joins
         // the second before it: its bytes count there, over the longer time, instead of making
@@ -306,7 +321,12 @@ impl Meter {
     /// interval (`finish`), so its bytes are those counted then: what went between that and
     /// the sleep would count into a time that leaves it out.
     pub fn counted_bytes(&self, s: &Slot) -> u64 {
-        if self.stalled.is_some() { s.last_bytes } else { s.bytes() }
+        if self.stalled.is_some() { s.last.bytes } else { s.bytes() }
+    }
+
+    /// Discard the entire stalled interval, including its UDP counters and jitter.
+    pub(crate) fn counted_side(&self, s: &Slot) -> Side {
+        if self.stalled.is_some() { s.last.clone() } else { s.side() }
     }
 
     /// Stop every stream's thread and wait for them (each looks at its flag at least every

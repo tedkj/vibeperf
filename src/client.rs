@@ -610,13 +610,14 @@ pub(crate) fn results_for(meter: &Meter, udp: bool, cpu0: (f64, f64, Instant)) -
         .iter()
         .map(|s| {
             let recv_udp = udp && s.role == Role::Recv;
+            let side = meter.counted_side(s);
             proto::StreamResult {
                 id: s.id,
-                bytes: meter.counted_bytes(s),
+                bytes: side.bytes,
                 retransmits: -1,
-                jitter: if recv_udp { s.c.jitter() } else { 0.0 },
-                errors: if recv_udp { s.c.lost.load(Ordering::Relaxed) as i64 } else { 0 },
-                packets: if udp { s.c.packets.load(Ordering::Relaxed) as i64 } else { 0 },
+                jitter: if recv_udp { side.jitter } else { 0.0 },
+                errors: if recv_udp { side.lost as i64 } else { 0 },
+                packets: if udp { side.packets as i64 } else { 0 },
                 omitted: Some((0, 0)),
                 start_time: Some(0.0),
                 end_time: Some(end),
@@ -637,20 +638,7 @@ pub(crate) fn results_for(meter: &Meter, udp: bool, cpu0: (f64, f64, Instant)) -
 
 /// This side's streams at the end, for `run::directions`.
 pub(crate) fn sides(meter: &Meter) -> Vec<Side> {
-    meter
-        .slots
-        .iter()
-        .map(|s| Side {
-            id: s.id,
-            send: s.role == Role::Send,
-            bytes: meter.counted_bytes(s),
-            packets: s.c.packets.load(Ordering::Relaxed),
-            lost: s.c.lost.load(Ordering::Relaxed),
-            ooo: s.c.ooo.load(Ordering::Relaxed),
-            jitter: s.c.jitter(),
-            retrans: s.retrans_bytes(),
-        })
-        .collect()
+    meter.slots.iter().map(|s| meter.counted_side(s)).collect()
 }
 
 /// The final rows: each stream's average over the test, and for a UDP sender the receiver's
@@ -662,8 +650,7 @@ pub(crate) fn final_rows(meter: &Meter, proto_: Proto, secs: f64, peer: Option<&
         .iter()
         .zip(sides(meter))
         .map(|(s, side)| {
-            let mut r = live_row(s, proto_);
-            r.bytes = meter.counted_bytes(s);
+            let mut r = stream_row(s, proto_, &side);
             r.mbps = if secs > 0.0 { r.bytes as f64 * 8.0 / secs / 1e6 } else { 0.0 };
             if proto_ == Proto::Udp
                 && let Some(p) = peer.and_then(|p| p.streams.iter().find(|x| x.id == s.id))
@@ -703,21 +690,25 @@ pub(crate) fn new_id() -> String {
 
 /// A stream's row as it stands (live: the last interval's rate).
 pub(crate) fn live_row(s: &Slot, proto_: Proto) -> StreamRow {
+    stream_row(s, proto_, &s.side())
+}
+
+fn stream_row(s: &Slot, proto_: Proto, side: &Side) -> StreamRow {
     let up = s.role == Role::Send;
-    let mut r = StreamRow { id: s.id, up, bytes: s.bytes(), mbps: s.last_mbps, ..StreamRow::default() };
+    let mut r = StreamRow { id: s.id, up, bytes: side.bytes, mbps: s.last_mbps, ..StreamRow::default() };
     match proto_ {
         Proto::Tcp => {
             if up {
-                r.retrans_bytes = s.retrans_bytes();
+                r.retrans_bytes = side.retrans;
                 r.rtt_us = s.latest.map(|i| i.rtt_us);
                 r.cwnd = s.latest.map(|i| i.cwnd);
             }
         }
         Proto::Udp => {
-            r.total = Some(s.c.packets.load(Ordering::Relaxed));
+            r.total = Some(side.packets);
             if !up {
-                r.jitter_ms = Some(s.c.jitter() * 1000.0);
-                r.lost = Some(s.c.lost.load(Ordering::Relaxed));
+                r.jitter_ms = Some(side.jitter * 1000.0);
+                r.lost = Some(side.lost);
             }
         }
     }

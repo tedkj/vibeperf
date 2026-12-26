@@ -102,9 +102,8 @@ pub fn record_tiles(r: &RunRecord, server: bool) -> Vec<Tile> {
 }
 
 fn retrans_tile(dirs: &[DirResult], peer: &str) -> Tile {
-    let sent: Vec<&DirResult> = dirs.iter().filter(|d| d.retrans_bytes.is_some()).collect();
-    if let Some(share) = sent.iter().filter_map(|d| d.retrans_share()).reduce(f64::max) {
-        let bytes: u64 = sent.iter().filter_map(|d| d.retrans_bytes).fold(0, u64::saturating_add);
+    if let Some(share) = dirs.iter().filter_map(DirResult::retrans_share).reduce(f64::max) {
+        let bytes = dirs.iter().filter_map(|d| d.retrans_bytes).fold(0, u64::saturating_add);
         let mut t = tile("RETRANSMITTED", run::percent_text(share), run::bytes_text(bytes));
         t.state = if share >= 1.0 { 3 } else if share >= 0.1 { 2 } else { 0 };
         t.tip = "Bytes Windows sent again, as a share of the bytes sent. Windows counts bytes, not segments.".into();
@@ -121,17 +120,17 @@ fn retrans_tile(dirs: &[DirResult], peer: &str) -> Tile {
 }
 
 fn loss_tile(dirs: &[DirResult]) -> Tile {
-    let known: Vec<&DirResult> = dirs.iter().filter(|d| d.loss_percent().is_some()).collect();
-    if known.is_empty() {
+    // Peer counts can each reach u64::MAX. Only directions with a known loss and
+    // positive total contribute, so a zero total still means no receiver reported.
+    let (lost, total, ooo) = dirs.iter().filter(|d| d.loss_percent().is_some()).fold((0u64, 0u64, 0u64), |(l, t, o), d| {
+        (l.saturating_add(d.udp_lost.unwrap_or(0)), t.saturating_add(d.udp_total.unwrap_or(0)), o.saturating_add(d.udp_ooo.unwrap_or(0)))
+    });
+    if total == 0 {
         return tile("LOSS", DASH, "the receiver's count is unknown");
     }
-    // Peer-reported counts (up to u64::MAX each, one direction each in a bidirectional test):
-    // they saturate, never wrap or panic.
-    let (lost, total): (u64, u64) = known.iter().fold((0, 0), |(l, t), d| (l.saturating_add(d.udp_lost.unwrap_or(0)), t.saturating_add(d.udp_total.unwrap_or(0))));
-    let p = if total > 0 { lost as f64 * 100.0 / total as f64 } else { 0.0 };
+    let p = lost as f64 * 100.0 / total as f64;
     let mut t = tile("LOSS", run::percent_text(p), format!("{} of {}", thousands(lost), thousands(total)));
     t.state = if p >= 1.0 { 3 } else if p > 0.0 { 2 } else { 1 };
-    let ooo: u64 = known.iter().filter_map(|d| d.udp_ooo).fold(0, u64::saturating_add);
     let what = "Datagrams that never arrived (gaps in the sequence, or nothing more at the end), of those sent.";
     t.tip = if ooo > 0 { format!("{what} {ooo} more came out of order.") } else { what.into() };
     t
@@ -212,23 +211,23 @@ pub fn live_tiles(l: &Live, udp: bool, server: bool) -> Vec<Tile> {
     };
     let mut out = vec![tile("THROUGHPUT", value, sub)];
     if udp {
-        let rx: Vec<&StreamRow> = l.streams.iter().filter(|s| !s.up).collect();
-        if rx.is_empty() {
+        if !recvs {
             out.push(tile("LOSS", DASH, "the receiver counts it"));
             out.push(tile("JITTER", DASH, "the receiver measures it"));
         } else {
-            let (lost, total) = rx.iter().fold((0u64, 0u64), |(a, b), s| (a + s.lost.unwrap_or(0), b + s.total.unwrap_or(0)));
+            let (lost, total, j) = l.streams.iter().filter(|s| !s.up).fold((0u64, 0u64, 0.0f64), |(a, b, j), s| {
+                (a + s.lost.unwrap_or(0), b + s.total.unwrap_or(0), s.jitter_ms.map_or(j, |v| j.max(v)))
+            });
             let p = if total > 0 { lost as f64 * 100.0 / total as f64 } else { 0.0 };
             out.push(tile("LOSS", run::percent_text(p), format!("{} of {}", thousands(lost), thousands(total))));
-            let j = rx.iter().filter_map(|s| s.jitter_ms).fold(0.0, f64::max);
             out.push(tile("JITTER", run::ms_text(j), ""));
         }
     } else {
-        let tx: Vec<&StreamRow> = l.streams.iter().filter(|s| s.up).collect();
-        let sent: u64 = tx.iter().map(|s| s.bytes).sum();
-        match tx.iter().map(|s| s.retrans_bytes).sum::<Option<u64>>() {
+        let tx = l.streams.iter().filter(|s| s.up);
+        let sent: u64 = tx.clone().map(|s| s.bytes).sum();
+        match tx.map(|s| s.retrans_bytes).sum::<Option<u64>>() {
             Some(r) if sent > 0 => out.push(tile("RETRANSMITTED", run::percent_text(r as f64 * 100.0 / sent as f64), run::bytes_text(r))),
-            _ => out.push(tile("RETRANSMITTED", DASH, if tx.is_empty() { "the sender counts it" } else { "" })),
+            _ => out.push(tile("RETRANSMITTED", DASH, if !sends { "the sender counts it" } else { "" })),
         }
     }
     if !server {

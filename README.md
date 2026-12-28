@@ -41,8 +41,8 @@ Slint interface, with no browser engine inside.
   PC's profile or registry. A copy on the drive that holds Windows or your AppData folder is never
   taken for a stick: only a file named `portable` makes it portable. What stays on the PC: the
   firewall rules the server asks for (only while it runs), any block rules you choose to remove, and
-  what Windows records of every program run (Prefetch, recent-programs lists). A rule left by a
-  crash is cleared when you next start the server on a Private network and agree to the firewall
+  what Windows records of every program run (Prefetch, recent-programs lists). A rule left behind,
+  by a power cut for example, is cleared when you next start the server on a Private network and agree to the firewall
   question, or when you press Remove in server mode (one Windows prompt). Just running VibePerf
   does not clear it. On a stick that cannot be written, the settings and tests it finds there are
   used and new ones last until VibePerf closes.
